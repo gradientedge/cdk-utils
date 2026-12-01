@@ -464,7 +464,59 @@ describe('TestCloudflareWorkerSite', () => {
     }
   })
 
-  test.each(['_headers', '_redirects'])('surfaces errors reading an existing %s file', filename => {
+  test('leaves out the assets matching the .assetsignore patterns', () => {
+    const configDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'worker-site-assetsignore-'))
+    const assetsDirectory = path.join(configDirectory, 'public')
+    const files = [
+      'app.js.map',
+      'docs/guide.md',
+      'docs/readme.md',
+      'index.html',
+      'keep.map',
+      'secret/key.txt',
+      'secret/nested/key.txt',
+      'static/app.js',
+      'static/app.js.map',
+    ]
+    fs.writeFileSync(
+      path.join(configDirectory, 'wrangler.jsonc'),
+      JSON.stringify({ assets: { directory: './public' } })
+    )
+    for (const file of files) {
+      fs.mkdirSync(path.dirname(path.join(assetsDirectory, file)), { recursive: true })
+      fs.writeFileSync(path.join(assetsDirectory, file), '')
+    }
+    fs.writeFileSync(
+      path.join(assetsDirectory, '.assetsignore'),
+      ['# build output', '*.map', '!keep.map', 'secret/', 'docs/*', '!docs/readme.md', ''].join('\n')
+    )
+    let uploadDirectory: string | undefined
+    try {
+      uploadDirectory = translateAssetsDirectory(configDirectory)
+      expect(listFiles(uploadDirectory)).toEqual(['docs/readme.md', 'index.html', 'keep.map', 'static/app.js'])
+    } finally {
+      fs.rmSync(configDirectory, { recursive: true, force: true })
+      if (uploadDirectory) fs.rmSync(uploadDirectory, { recursive: true, force: true })
+    }
+  })
+
+  test.each([
+    ['not UTF-8', Buffer.from([0x2a, 0x2e, 0x6d, 0x61, 0x70, 0xff])],
+    ['a null character', Buffer.from('*.map\0\n')],
+  ])('rejects an .assetsignore file with %s', (_, contents) => {
+    const configDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'worker-site-invalid-assetsignore-'))
+    fs.writeFileSync(path.join(configDirectory, 'wrangler.jsonc'), JSON.stringify({ assets: { directory: '.' } }))
+    fs.writeFileSync(path.join(configDirectory, '.assetsignore'), contents)
+    try {
+      expect(() => translateAssetsDirectory(configDirectory)).toThrow(
+        `The .assetsignore file at "${path.join(configDirectory, '.assetsignore')}" must be UTF-8 encoded`
+      )
+    } finally {
+      fs.rmSync(configDirectory, { recursive: true, force: true })
+    }
+  })
+
+  test.each(['_headers', '_redirects', '.assetsignore'])('surfaces errors reading an existing %s file', filename => {
     const configDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'worker-site-invalid-rules-'))
     const originalScript = stack.construct.props.siteWorkerScript
     const originalBindings = stack.construct.workerPlainTextBindingEnvironmentVariables

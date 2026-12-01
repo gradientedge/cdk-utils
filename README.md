@@ -122,14 +122,15 @@ and `_redirects` in that directory are read as UTF-8 and passed to Pulumi as
 reading existing files fail provisioning. Ensure the asset build/copy step finishes before
 running Pulumi so these files are available.
 
-As with `wrangler deploy`, `_headers`, `_redirects` and `.assetsignore` at the root of the asset
-directory are not uploaded as assets, so they can't be requested as static files. The Pulumi
-provider uploads every file in `assets.directory`, so when any of them exist the assets are copied
-without them to a staging directory under the system temporary directory, and that copy is
-uploaded. Its path depends only on the asset directory and the worker script name, so it stays the
-same between deployments. Set `workerAssetsExcludes` on `CloudflareWorkerSiteProps` to customize
-the paths excluded from uploads; it defaults to `['_headers', '_redirects', '.assetsignore']`.
-Patterns listed in `.assetsignore` are not applied.
+By default, `_headers`, `_redirects` and `.assetsignore` at the root of the asset directory are
+not uploaded as assets, so they can't be requested as static files. The Pulumi provider uploads
+every file in `assets.directory`, so matching assets are copied to a staging directory under the
+system temporary directory and excluded from the copy. Its path depends only on the asset directory
+and the worker script name, so it stays the same between deployments. Set `workerAssetsExcludes` on
+`CloudflareWorkerSiteProps` to customize the excluded paths; it defaults to
+`['_headers', '_redirects', '.assetsignore']`. Files and directories matching the gitignore-style
+patterns listed in `.assetsignore` are also left out, matched the same way as Wrangler; an
+`.assetsignore` file that isn't UTF-8 or contains a null character fails provisioning.
 
 ## Development
 
