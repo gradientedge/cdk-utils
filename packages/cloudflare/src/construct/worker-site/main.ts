@@ -24,9 +24,6 @@ import { CommonCloudflareConstruct } from '../../common/index.js'
 
 import { CloudflareWorkerSiteProps } from './types.js'
 
-/** The CommonJS `ignore` package (as bundled by Wrangler), whose default export NodeNext types as `.default`. */
-const ignore = ignorePackage.default
-
 /**
  * Provides a construct to create and deploy a cloudflare worker site.
  * Wrangler asset directories are resolved relative to their configuration file;
@@ -76,7 +73,6 @@ export class CloudflareWorkerSite extends CommonCloudflareConstruct {
   constructor(id: string, props: CloudflareWorkerSiteProps, options?: ComponentResourceOptions) {
     super(id, props)
     this.props = props
-    this.props.workerAssetsExcludes ??= ['_headers', '_redirects', '.assetsignore']
     this.options = options
     this.id = id
   }
@@ -225,12 +221,14 @@ export class CloudflareWorkerSite extends CommonCloudflareConstruct {
    * between deployments.
    */
   protected resolveWorkerAssetsUploadDirectory(assetsDirectory: string, scriptName?: string) {
-    const workerAssetsExcludes = this.props.workerAssetsExcludes ?? []
+    const workerAssetsExcludes = this.props.workerAssetsExcludes ?? ['_headers', '_redirects', '.assetsignore']
     const assetsIgnorePatterns = this.readWorkerAssetsIgnorePatterns(assetsDirectory)
     const hasExcludedFiles = workerAssetsExcludes.some(file => fs.existsSync(path.join(assetsDirectory, file)))
     if (!hasExcludedFiles && !assetsIgnorePatterns.length) return assetsDirectory
 
-    const ignorer = ignore().add([...workerAssetsExcludes.map(file => `/${file}`), ...assetsIgnorePatterns])
+    const ignorer = ignorePackage
+      .default()
+      .add([...workerAssetsExcludes.map(file => `/${file}`), ...assetsIgnorePatterns])
     const stagingKey = createHash('sha256')
       .update(`${assetsDirectory}\n${scriptName ?? ''}`)
       .digest('hex')
