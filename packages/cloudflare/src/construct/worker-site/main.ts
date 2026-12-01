@@ -24,12 +24,6 @@ import { CommonCloudflareConstruct } from '../../common/index.js'
 import { CloudflareWorkerSiteProps } from './types.js'
 
 /**
- * Files Wrangler never uploads from the root of a Workers asset directory: `_headers` and `_redirects` are sent as asset
- * configuration instead, and `.assetsignore` only lists files to leave out.
- */
-const WORKER_ASSETS_UNUPLOADED_FILES = ['_headers', '_redirects', '.assetsignore']
-
-/**
  * Provides a construct to create and deploy a cloudflare worker site.
  * Wrangler asset directories are resolved relative to their configuration file;
  * optional _headers and _redirects files are forwarded to the Workers asset configuration
@@ -78,6 +72,7 @@ export class CloudflareWorkerSite extends CommonCloudflareConstruct {
   constructor(id: string, props: CloudflareWorkerSiteProps, options?: ComponentResourceOptions) {
     super(id, props)
     this.props = props
+    this.props.workerAssetsExcludes ??= ['_headers', '_redirects', '.assetsignore']
     this.options = options
     this.id = id
   }
@@ -225,7 +220,9 @@ export class CloudflareWorkerSite extends CommonCloudflareConstruct {
    * stays the same between deployments.
    */
   protected resolveWorkerAssetsUploadDirectory(assetsDirectory: string, scriptName?: string) {
-    const unuploadedPaths = new Set(WORKER_ASSETS_UNUPLOADED_FILES.map(file => path.join(assetsDirectory, file)))
+    const unuploadedPaths = new Set(
+      (this.props.workerAssetsExcludes ?? []).map(file => path.join(assetsDirectory, file))
+    )
     if (![...unuploadedPaths].some(unuploadedPath => fs.existsSync(unuploadedPath))) return assetsDirectory
 
     const stagingKey = createHash('sha256')

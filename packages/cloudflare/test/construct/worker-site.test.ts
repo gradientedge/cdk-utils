@@ -370,21 +370,48 @@ describe('TestCloudflareWorkerSite', () => {
   })
 
   /** Translates the Wrangler config in `configDirectory` for a worker and returns the asset directory Pulumi uploads. */
-  function translateAssetsDirectory(configDirectory: string, scriptName = 'upload-worker'): string {
+  function translateAssetsDirectory(
+    configDirectory: string,
+    scriptName = 'upload-worker',
+    workerAssetsExcludes?: string[]
+  ): string {
     const originalScript = stack.construct.props.siteWorkerScript
     const originalBindings = stack.construct.workerPlainTextBindingEnvironmentVariables
     const originalConfig = stack.construct.props.siteWranglerConfig
+    const originalExcludes = stack.construct.props.workerAssetsExcludes
     try {
       stack.construct.props.siteWranglerConfig = configDirectory
+      stack.construct.props.workerAssetsExcludes = workerAssetsExcludes ?? originalExcludes
       stack.construct.props.siteWorkerScript = { ...originalScript, scriptName }
       stack.construct.testTranslateWorkersBaseConfig()
       return uploadedAssetsDirectory(stack.construct.props.siteWorkerScript)
     } finally {
       stack.construct.props.siteWranglerConfig = originalConfig
+      stack.construct.props.workerAssetsExcludes = originalExcludes
       stack.construct.props.siteWorkerScript = originalScript
       stack.construct.workerPlainTextBindingEnvironmentVariables = originalBindings
     }
   }
+
+  test('uses configured worker asset exclusions instead of the defaults', () => {
+    const configDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'worker-site-custom-excludes-'))
+    const assetsDirectory = path.join(configDirectory, 'public')
+    const files = ['_headers', '.assetsignore', 'index.html', 'skip.txt']
+    fs.mkdirSync(assetsDirectory)
+    fs.writeFileSync(
+      path.join(configDirectory, 'wrangler.jsonc'),
+      JSON.stringify({ assets: { directory: './public' } })
+    )
+    for (const file of files) fs.writeFileSync(path.join(assetsDirectory, file), `contents of ${file}`)
+    let uploadDirectory: string | undefined
+    try {
+      uploadDirectory = translateAssetsDirectory(configDirectory, 'custom-excludes-worker', ['skip.txt'])
+      expect(listFiles(uploadDirectory)).toEqual(['.assetsignore', '_headers', 'index.html'])
+    } finally {
+      fs.rmSync(configDirectory, { recursive: true, force: true })
+      if (uploadDirectory) fs.rmSync(uploadDirectory, { recursive: true, force: true })
+    }
+  })
 
   test('uploads the assets without the root files Wrangler leaves out', () => {
     const configDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'worker-site-upload-'))

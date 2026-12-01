@@ -127,7 +127,9 @@ directory are not uploaded as assets, so they can't be requested as static files
 provider uploads every file in `assets.directory`, so when any of them exist the assets are copied
 without them to a staging directory under the system temporary directory, and that copy is
 uploaded. Its path depends only on the asset directory and the worker script name, so it stays the
-same between deployments. Patterns listed in `.assetsignore` are not applied.
+same between deployments. Set `workerAssetsExcludes` on `CloudflareWorkerSiteProps` to customize
+the paths excluded from uploads; it defaults to `['_headers', '_redirects', '.assetsignore']`.
+Patterns listed in `.assetsignore` are not applied.
 
 ## Development
 
