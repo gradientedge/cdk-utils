@@ -27,6 +27,8 @@ export interface CloudflareWorkerSiteProps extends CommonCloudflareStackProps {
   siteWorkerAsset: string
   /** Optional path to the Worker project's base Wrangler configuration directory */
   siteWranglerConfig?: string
+  /** Asset paths, relative to the asset directory, to exclude from uploads */
+  workerAssetsExcludes?: string[]
   /** Legacy path to the Worker project's base Wrangler configuration directory */
   siteSource?: string
   /** The Cloudflare ruleset properties for the worker site */
