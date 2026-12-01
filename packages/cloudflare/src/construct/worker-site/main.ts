@@ -230,10 +230,7 @@ export class CloudflareWorkerSite extends CommonCloudflareConstruct {
     const hasExcludedFiles = workerAssetsExcludes.some(file => fs.existsSync(path.join(assetsDirectory, file)))
     if (!hasExcludedFiles && !assetsIgnorePatterns.length) return assetsDirectory
 
-    const ignorer = ignore().add([
-      ...workerAssetsExcludes.map(file => `/${file}`),
-      ...assetsIgnorePatterns,
-    ])
+    const ignorer = ignore().add([...workerAssetsExcludes.map(file => `/${file}`), ...assetsIgnorePatterns])
     const stagingKey = createHash('sha256')
       .update(`${assetsDirectory}\n${scriptName ?? ''}`)
       .digest('hex')
