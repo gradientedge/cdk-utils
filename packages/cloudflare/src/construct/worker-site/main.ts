@@ -1,4 +1,6 @@
+import { createHash } from 'crypto'
 import fs from 'fs'
+import os from 'os'
 import * as path from 'path'
 
 import * as aws from '@pulumi/aws'
@@ -22,9 +24,16 @@ import { CommonCloudflareConstruct } from '../../common/index.js'
 import { CloudflareWorkerSiteProps } from './types.js'
 
 /**
+ * Files Wrangler never uploads from the root of a Workers asset directory: `_headers` and `_redirects` are sent as asset
+ * configuration instead, and `.assetsignore` only lists files to leave out.
+ */
+const WORKER_ASSETS_UNUPLOADED_FILES = ['_headers', '_redirects', '.assetsignore']
+
+/**
  * Provides a construct to create and deploy a cloudflare worker site.
  * Wrangler asset directories are resolved relative to their configuration file;
- * optional _headers and _redirects files are forwarded to the Workers asset configuration.
+ * optional _headers and _redirects files are forwarded to the Workers asset configuration
+ * and, as with Wrangler, are not uploaded as assets.
  * @example
  * import { CloudflareWorkerSite, CloudflareWorkerSiteProps } '@gradientedge/cdk-utils'
  * import { Construct } from 'constructs'
@@ -150,6 +159,7 @@ export class CloudflareWorkerSite extends CommonCloudflareConstruct {
       : undefined
     const headersPath = assetsDirectory ? path.join(assetsDirectory, '_headers') : undefined
     const redirectsPath = assetsDirectory ? path.join(assetsDirectory, '_redirects') : undefined
+    const scriptName = this.props.siteWorkerScript.scriptName ?? wranglerConfig.name
 
     this.workerPlainTextBindingEnvironmentVariables = [
       ...Object.entries(wranglerConfig.vars ?? {}).map(([name, text]) => ({ name, text, type: 'plain_text' })),
@@ -157,7 +167,7 @@ export class CloudflareWorkerSite extends CommonCloudflareConstruct {
     ]
     this.props.siteWorkerScript = {
       ...this.props.siteWorkerScript,
-      scriptName: this.props.siteWorkerScript.scriptName ?? wranglerConfig.name,
+      scriptName,
       mainModule: wranglerConfig.main ?? this.props.siteWorkerScript?.mainModule,
       compatibilityDate: wranglerConfig.compatibility_date ?? this.props.siteWorkerScript?.compatibilityDate,
       compatibilityFlags: wranglerConfig.compatibility_flags ?? this.props.siteWorkerScript?.compatibilityFlags,
@@ -185,18 +195,51 @@ export class CloudflareWorkerSite extends CommonCloudflareConstruct {
         : this.props.siteWorkerScript?.observability,
       assets: wranglerConfig.assets
         ? {
-            directory: wranglerConfig.assets.directory
-              ? path.resolve(path.dirname(configPath), wranglerConfig.assets.directory)
-              : undefined,
             config: {
               headers: headersPath && fs.existsSync(headersPath) ? fs.readFileSync(headersPath, 'utf8') : undefined,
               redirects:
                 redirectsPath && fs.existsSync(redirectsPath) ? fs.readFileSync(redirectsPath, 'utf8') : undefined,
               notFoundHandling: wranglerConfig.assets.not_found_handling,
             },
+            directory: assetsDirectory
+              ? this.resolveWorkerAssetsUploadDirectory(
+                  assetsDirectory,
+                  typeof scriptName === 'string' ? scriptName : wranglerConfig.name
+                )
+              : undefined,
           }
         : this.props.siteWorkerScript?.assets,
     }
+  }
+
+  /**
+   * @summary Resolve the directory Pulumi uploads as the worker's static assets
+   * @param assetsDirectory the asset directory resolved from the Wrangler configuration
+   * @param scriptName the worker script name, which keeps each worker's staged copy separate
+   * @returns the asset directory, or a staged copy of it without the files Wrangler doesn't upload
+   * @remarks
+   * The Workers provider uploads every file in the directory, so `_headers` and `_redirects` would otherwise be served
+   * as static files (e.g. `GET /_headers`). Like Wrangler, this leaves them and `.assetsignore` out when they are at the
+   * root of the directory; a file of the same name in a subdirectory is still uploaded. Without any of them the
+   * directory is used as it is. The staged copy's path depends only on the asset directory and the script name, so it
+   * stays the same between deployments.
+   */
+  protected resolveWorkerAssetsUploadDirectory(assetsDirectory: string, scriptName?: string) {
+    const unuploadedPaths = new Set(WORKER_ASSETS_UNUPLOADED_FILES.map(file => path.join(assetsDirectory, file)))
+    if (![...unuploadedPaths].some(unuploadedPath => fs.existsSync(unuploadedPath))) return assetsDirectory
+
+    const stagingKey = createHash('sha256')
+      .update(`${assetsDirectory}\n${scriptName ?? ''}`)
+      .digest('hex')
+      .slice(0, 16)
+    const uploadDirectory = path.join(os.tmpdir(), 'cdk-utils-cloudflare', 'worker-assets', stagingKey)
+    fs.rmSync(uploadDirectory, { recursive: true, force: true })
+    fs.cpSync(assetsDirectory, uploadDirectory, {
+      recursive: true,
+      dereference: true,
+      filter: source => !unuploadedPaths.has(source),
+    })
+    return uploadDirectory
   }
 
   /**

@@ -122,6 +122,13 @@ and `_redirects` in that directory are read as UTF-8 and passed to Pulumi as
 reading existing files fail provisioning. Ensure the asset build/copy step finishes before
 running Pulumi so these files are available.
 
+As with `wrangler deploy`, `_headers`, `_redirects` and `.assetsignore` at the root of the asset
+directory are not uploaded as assets, so they can't be requested as static files. The Pulumi
+provider uploads every file in `assets.directory`, so when any of them exist the assets are copied
+without them to a staging directory under the system temporary directory, and that copy is
+uploaded. Its path depends only on the asset directory and the worker script name, so it stays the
+same between deployments. Patterns listed in `.assetsignore` are not applied.
+
 ## Development
 
 ### Setup
