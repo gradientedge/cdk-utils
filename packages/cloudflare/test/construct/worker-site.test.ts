@@ -15,6 +15,20 @@ const sampleHtmlPath = path.relative(
   path.resolve(__dirname, '../common/sample.html')
 )
 
+/** The asset directory set on a worker script by `translateWorkersBaseConfig`. */
+function uploadedAssetsDirectory(script: CloudflareWorkerSiteProps['siteWorkerScript']): string {
+  return (script.assets as unknown as { directory: string }).directory
+}
+
+/** Lists the files under a directory as sorted relative paths with forward slashes. */
+function listFiles(directory: string): string[] {
+  return fs
+    .readdirSync(directory, { recursive: true, encoding: 'utf8' })
+    .filter(file => fs.statSync(path.join(directory, file)).isFile())
+    .map(file => file.split(path.sep).join('/'))
+    .sort()
+}
+
 interface TestCloudflareStackProps extends CloudflareWorkerSiteProps {
   testAttribute?: string
 }
@@ -264,22 +278,27 @@ describe('TestCloudflareWorkerSite', () => {
     )
     if (headers !== undefined) fs.writeFileSync(path.join(assetsDirectory, '_headers'), headers)
     if (redirects !== undefined) fs.writeFileSync(path.join(assetsDirectory, '_redirects'), redirects)
+    fs.writeFileSync(path.join(assetsDirectory, 'index.html'), '<html></html>')
+    let uploadDirectory: string | undefined
     try {
       const worker = new TestCommonConstruct(`test-asset-rules-${headers?.length}-${redirects?.length}`, {
         ...stack.construct.props,
         siteWranglerConfig: configDirectory,
       })
-      const assets = await new Promise(resolve => worker.siteWorkerScript.assets.apply(resolve))
+      const assets: any = await new Promise(resolve => worker.siteWorkerScript.assets.apply(resolve))
+      uploadDirectory = assets.directory
       expect(assets).toEqual({
-        directory: assetsDirectory,
+        directory: headers === undefined && redirects === undefined ? assetsDirectory : expect.any(String),
         config: {
           headers,
           redirects,
           notFoundHandling: '404-page',
         },
       })
+      expect(listFiles(assets.directory)).toEqual(['index.html'])
     } finally {
       fs.rmSync(configDirectory, { recursive: true, force: true })
+      if (uploadDirectory) fs.rmSync(uploadDirectory, { recursive: true, force: true })
     }
   })
 
@@ -302,14 +321,16 @@ describe('TestCloudflareWorkerSite', () => {
       stack.construct.props.siteWranglerConfig = '../'
       stack.construct.testTranslateWorkersBaseConfig()
       expect(stack.construct.props.siteWorkerScript.assets).toEqual({
-        directory: assetsDirectory,
+        directory: expect.any(String),
         config: {
           headers: '/static/*\n  Cache-Control: public, max-age=14400\n',
           redirects: '/old /new 301\n',
           notFoundHandling: undefined,
         },
       })
+      expect(listFiles(uploadedAssetsDirectory(stack.construct.props.siteWorkerScript))).toEqual([])
     } finally {
+      fs.rmSync(uploadedAssetsDirectory(stack.construct.props.siteWorkerScript), { recursive: true, force: true })
       cwd.mockRestore()
       stack.construct.props.siteWranglerConfig = originalConfig
       stack.construct.props.siteWorkerScript = originalScript
@@ -348,7 +369,154 @@ describe('TestCloudflareWorkerSite', () => {
     }
   })
 
-  test.each(['_headers', '_redirects'])('surfaces errors reading an existing %s file', filename => {
+  /** Translates the Wrangler config in `configDirectory` for a worker and returns the asset directory Pulumi uploads. */
+  function translateAssetsDirectory(
+    configDirectory: string,
+    scriptName = 'upload-worker',
+    workerAssetsExcludes?: string[]
+  ): string {
+    const originalScript = stack.construct.props.siteWorkerScript
+    const originalBindings = stack.construct.workerPlainTextBindingEnvironmentVariables
+    const originalConfig = stack.construct.props.siteWranglerConfig
+    const originalExcludes = stack.construct.props.workerAssetsExcludes
+    try {
+      stack.construct.props.siteWranglerConfig = configDirectory
+      stack.construct.props.workerAssetsExcludes = workerAssetsExcludes ?? originalExcludes
+      stack.construct.props.siteWorkerScript = { ...originalScript, scriptName }
+      stack.construct.testTranslateWorkersBaseConfig()
+      return uploadedAssetsDirectory(stack.construct.props.siteWorkerScript)
+    } finally {
+      stack.construct.props.siteWranglerConfig = originalConfig
+      stack.construct.props.workerAssetsExcludes = originalExcludes
+      stack.construct.props.siteWorkerScript = originalScript
+      stack.construct.workerPlainTextBindingEnvironmentVariables = originalBindings
+    }
+  }
+
+  test('uses configured worker asset exclusions instead of the defaults', () => {
+    const configDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'worker-site-custom-excludes-'))
+    const assetsDirectory = path.join(configDirectory, 'public')
+    const files = ['_headers', '.assetsignore', 'index.html', 'skip.txt']
+    fs.mkdirSync(assetsDirectory)
+    fs.writeFileSync(
+      path.join(configDirectory, 'wrangler.jsonc'),
+      JSON.stringify({ assets: { directory: './public' } })
+    )
+    for (const file of files) fs.writeFileSync(path.join(assetsDirectory, file), `contents of ${file}`)
+    let uploadDirectory: string | undefined
+    try {
+      uploadDirectory = translateAssetsDirectory(configDirectory, 'custom-excludes-worker', ['skip.txt'])
+      expect(listFiles(uploadDirectory)).toEqual(['.assetsignore', '_headers', 'index.html'])
+    } finally {
+      fs.rmSync(configDirectory, { recursive: true, force: true })
+      if (uploadDirectory) fs.rmSync(uploadDirectory, { recursive: true, force: true })
+    }
+  })
+
+  test('uploads the assets without the root files Wrangler leaves out', () => {
+    const configDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'worker-site-upload-'))
+    const assetsDirectory = path.join(configDirectory, 'public')
+    const files = ['.assetsignore', '_headers', '_redirects', 'index.html', 'static/_headers', 'static/app.js']
+    fs.mkdirSync(path.join(assetsDirectory, 'static'), { recursive: true })
+    fs.writeFileSync(
+      path.join(configDirectory, 'wrangler.jsonc'),
+      JSON.stringify({ assets: { directory: './public' } })
+    )
+    for (const file of files) fs.writeFileSync(path.join(assetsDirectory, file), `contents of ${file}`)
+    let uploadDirectory: string | undefined
+    try {
+      uploadDirectory = translateAssetsDirectory(configDirectory)
+      expect(uploadDirectory).not.toBe(assetsDirectory)
+      expect(listFiles(uploadDirectory)).toEqual(['index.html', 'static/_headers', 'static/app.js'])
+      expect(fs.readFileSync(path.join(uploadDirectory, 'static/app.js'), 'utf8')).toBe('contents of static/app.js')
+      expect(listFiles(assetsDirectory)).toEqual(files)
+    } finally {
+      fs.rmSync(configDirectory, { recursive: true, force: true })
+      if (uploadDirectory) fs.rmSync(uploadDirectory, { recursive: true, force: true })
+    }
+  })
+
+  test('stages the assets again on each run, at a stable path for each worker', () => {
+    const configDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'worker-site-restage-'))
+    const assetsDirectory = path.join(configDirectory, 'public')
+    fs.mkdirSync(assetsDirectory)
+    fs.writeFileSync(
+      path.join(configDirectory, 'wrangler.jsonc'),
+      JSON.stringify({ assets: { directory: './public' } })
+    )
+    for (const file of ['_headers', 'index.html', 'removed.html'])
+      fs.writeFileSync(path.join(assetsDirectory, file), '')
+    const uploadDirectories: string[] = []
+    try {
+      uploadDirectories.push(translateAssetsDirectory(configDirectory, 'worker-a'))
+      fs.rmSync(path.join(assetsDirectory, 'removed.html'))
+      uploadDirectories.push(translateAssetsDirectory(configDirectory, 'worker-a'))
+      uploadDirectories.push(translateAssetsDirectory(configDirectory, 'worker-b'))
+
+      const [first, second, otherWorker] = uploadDirectories
+      expect(second).toBe(first)
+      expect(listFiles(second)).toEqual(['index.html'])
+      expect(otherWorker).not.toBe(first)
+      expect(listFiles(otherWorker)).toEqual(['index.html'])
+    } finally {
+      fs.rmSync(configDirectory, { recursive: true, force: true })
+      for (const directory of uploadDirectories) fs.rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  test('leaves out the assets matching the .assetsignore patterns', () => {
+    const configDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'worker-site-assetsignore-'))
+    const assetsDirectory = path.join(configDirectory, 'public')
+    const files = [
+      'app.js.map',
+      'docs/guide.md',
+      'docs/readme.md',
+      'index.html',
+      'keep.map',
+      'secret/key.txt',
+      'secret/nested/key.txt',
+      'static/app.js',
+      'static/app.js.map',
+    ]
+    fs.writeFileSync(
+      path.join(configDirectory, 'wrangler.jsonc'),
+      JSON.stringify({ assets: { directory: './public' } })
+    )
+    for (const file of files) {
+      fs.mkdirSync(path.dirname(path.join(assetsDirectory, file)), { recursive: true })
+      fs.writeFileSync(path.join(assetsDirectory, file), '')
+    }
+    fs.writeFileSync(
+      path.join(assetsDirectory, '.assetsignore'),
+      ['# build output', '*.map', '!keep.map', 'secret/', 'docs/*', '!docs/readme.md', ''].join('\n')
+    )
+    let uploadDirectory: string | undefined
+    try {
+      uploadDirectory = translateAssetsDirectory(configDirectory)
+      expect(listFiles(uploadDirectory)).toEqual(['docs/readme.md', 'index.html', 'keep.map', 'static/app.js'])
+    } finally {
+      fs.rmSync(configDirectory, { recursive: true, force: true })
+      if (uploadDirectory) fs.rmSync(uploadDirectory, { recursive: true, force: true })
+    }
+  })
+
+  test.each([
+    ['not UTF-8', Buffer.from([0x2a, 0x2e, 0x6d, 0x61, 0x70, 0xff])],
+    ['a null character', Buffer.from('*.map\0\n')],
+  ])('rejects an .assetsignore file with %s', (_, contents) => {
+    const configDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'worker-site-invalid-assetsignore-'))
+    fs.writeFileSync(path.join(configDirectory, 'wrangler.jsonc'), JSON.stringify({ assets: { directory: '.' } }))
+    fs.writeFileSync(path.join(configDirectory, '.assetsignore'), contents)
+    try {
+      expect(() => translateAssetsDirectory(configDirectory)).toThrow(
+        `The .assetsignore file at "${path.join(configDirectory, '.assetsignore')}" must be UTF-8 encoded`
+      )
+    } finally {
+      fs.rmSync(configDirectory, { recursive: true, force: true })
+    }
+  })
+
+  test.each(['_headers', '_redirects', '.assetsignore'])('surfaces errors reading an existing %s file', filename => {
     const configDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'worker-site-invalid-rules-'))
     const originalScript = stack.construct.props.siteWorkerScript
     const originalBindings = stack.construct.workerPlainTextBindingEnvironmentVariables

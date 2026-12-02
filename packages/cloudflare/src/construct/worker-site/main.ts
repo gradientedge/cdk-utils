@@ -1,4 +1,6 @@
+import { createHash } from 'crypto'
 import fs from 'fs'
+import os from 'os'
 import * as path from 'path'
 
 import * as aws from '@pulumi/aws'
@@ -15,6 +17,7 @@ import {
 import { WorkersScriptBinding, WorkersScriptExports } from '@pulumi/cloudflare/types/input.js'
 import { ComponentResourceOptions, Output } from '@pulumi/pulumi'
 import * as std from '@pulumi/std'
+import ignorePackage from 'ignore'
 import { parse } from 'jsonc-parser'
 
 import { CommonCloudflareConstruct } from '../../common/index.js'
@@ -30,7 +33,8 @@ interface WranglerExport {
 /**
  * Provides a construct to create and deploy a cloudflare worker site.
  * Wrangler asset directories are resolved relative to their configuration file;
- * optional _headers and _redirects files are forwarded to the Workers asset configuration.
+ * optional _headers and _redirects files are forwarded to the Workers asset configuration
+ * and, as with Wrangler, are not uploaded as assets, nor are paths matching `.assetsignore` patterns.
  * Per-entrypoint cache settings from the Wrangler `exports` map are forwarded to the Workers script.
  * @example
  * import { CloudflareWorkerSite, CloudflareWorkerSiteProps } '@gradientedge/cdk-utils'
@@ -158,6 +162,7 @@ export class CloudflareWorkerSite extends CommonCloudflareConstruct {
       : undefined
     const headersPath = assetsDirectory ? path.join(assetsDirectory, '_headers') : undefined
     const redirectsPath = assetsDirectory ? path.join(assetsDirectory, '_redirects') : undefined
+    const scriptName = this.props.siteWorkerScript.scriptName ?? wranglerConfig.name
 
     this.workerPlainTextBindingEnvironmentVariables = [
       ...Object.entries(wranglerConfig.vars ?? {}).map(([name, text]) => ({ name, text, type: 'plain_text' })),
@@ -165,7 +170,7 @@ export class CloudflareWorkerSite extends CommonCloudflareConstruct {
     ]
     this.props.siteWorkerScript = {
       ...this.props.siteWorkerScript,
-      scriptName: this.props.siteWorkerScript.scriptName ?? wranglerConfig.name,
+      scriptName,
       mainModule: wranglerConfig.main ?? this.props.siteWorkerScript?.mainModule,
       compatibilityDate: wranglerConfig.compatibility_date ?? this.props.siteWorkerScript?.compatibilityDate,
       compatibilityFlags: wranglerConfig.compatibility_flags ?? this.props.siteWorkerScript?.compatibilityFlags,
@@ -199,15 +204,18 @@ export class CloudflareWorkerSite extends CommonCloudflareConstruct {
         : this.props.siteWorkerScript?.observability,
       assets: wranglerConfig.assets
         ? {
-            directory: wranglerConfig.assets.directory
-              ? path.resolve(path.dirname(configPath), wranglerConfig.assets.directory)
-              : undefined,
             config: {
               headers: headersPath && fs.existsSync(headersPath) ? fs.readFileSync(headersPath, 'utf8') : undefined,
               redirects:
                 redirectsPath && fs.existsSync(redirectsPath) ? fs.readFileSync(redirectsPath, 'utf8') : undefined,
               notFoundHandling: wranglerConfig.assets.not_found_handling,
             },
+            directory: assetsDirectory
+              ? this.resolveWorkerAssetsUploadDirectory(
+                  assetsDirectory,
+                  typeof scriptName === 'string' ? scriptName : wranglerConfig.name
+                )
+              : undefined,
           }
         : this.props.siteWorkerScript?.assets,
     }
@@ -235,6 +243,70 @@ export class CloudflareWorkerSite extends CommonCloudflareConstruct {
           : { type: 'worker', cache: { enabled: value.cache.enabled } },
       ])
     )
+  }
+
+  /**
+   * @summary Resolve the directory Pulumi uploads as the worker's static assets
+   * @param assetsDirectory the asset directory resolved from the Wrangler configuration
+   * @param scriptName the worker script name, which keeps each worker's staged copy separate
+   * @returns the asset directory, or a staged copy of it without the files Wrangler doesn't upload
+   * @remarks
+   * The Workers provider uploads every file in the directory, so `_headers` and `_redirects` would otherwise be served
+   * as static files (e.g. `GET /_headers`). Like Wrangler, this leaves them and `.assetsignore` out when they are at the
+   * root of the directory (a file of the same name in a subdirectory is still uploaded), and leaves out the paths
+   * matching the gitignore-style patterns in `.assetsignore`. Without any of these root files the directory is used as
+   * it is. The staged copy's path depends only on the asset directory and the script name, so it stays the same
+   * between deployments.
+   */
+  protected resolveWorkerAssetsUploadDirectory(assetsDirectory: string, scriptName?: string) {
+    const workerAssetsExcludes = this.props.workerAssetsExcludes ?? ['_headers', '_redirects', '.assetsignore']
+    const assetsIgnorePatterns = this.readWorkerAssetsIgnorePatterns(assetsDirectory)
+    const hasExcludedFiles = workerAssetsExcludes.some(file => fs.existsSync(path.join(assetsDirectory, file)))
+    if (!hasExcludedFiles && !assetsIgnorePatterns.length) return assetsDirectory
+
+    const ignorer = ignorePackage
+      .default()
+      .add([...workerAssetsExcludes.map(file => `/${file}`), ...assetsIgnorePatterns])
+    const stagingKey = createHash('sha256')
+      .update(`${assetsDirectory}\n${scriptName ?? ''}`)
+      .digest('hex')
+      .slice(0, 16)
+    const uploadDirectory = path.join(os.tmpdir(), 'cdk-utils-cloudflare', 'worker-assets', stagingKey)
+    fs.rmSync(uploadDirectory, { recursive: true, force: true })
+    fs.cpSync(assetsDirectory, uploadDirectory, {
+      recursive: true,
+      dereference: true,
+      filter: source => {
+        const relativePath = path.relative(assetsDirectory, source).split(path.sep).join('/')
+        if (!relativePath) return true
+        // An ignored directory is skipped whole: gitignore patterns can't re-include files below an excluded directory
+        return !ignorer.ignores(fs.statSync(source).isDirectory() ? `${relativePath}/` : relativePath)
+      },
+    })
+    return uploadDirectory
+  }
+
+  /**
+   * @summary Read the patterns listed in the asset directory's `.assetsignore` file
+   * @param assetsDirectory the asset directory resolved from the Wrangler configuration
+   * @returns the lines of `.assetsignore`, or no patterns when the file doesn't exist
+   * @throws if the file isn't valid UTF-8 or contains a null character, as Wrangler does
+   */
+  protected readWorkerAssetsIgnorePatterns(assetsDirectory: string) {
+    const assetsIgnorePath = path.join(assetsDirectory, '.assetsignore')
+    if (!fs.existsSync(assetsIgnorePath)) return []
+
+    const contents = fs.readFileSync(assetsIgnorePath)
+    let patterns: string
+    try {
+      patterns = new TextDecoder('utf-8', { fatal: true }).decode(contents)
+      if (patterns.includes('\0')) throw new Error('The patterns contain a null character')
+    } catch {
+      throw new Error(
+        `The .assetsignore file at "${assetsIgnorePath}" must be UTF-8 encoded and must not contain null characters.`
+      )
+    }
+    return patterns.split('\n')
   }
 
   /**

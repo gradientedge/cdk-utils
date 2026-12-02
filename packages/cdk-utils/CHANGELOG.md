@@ -1,5 +1,13 @@
 # @gradientedge/cdk-utils
 
+## 11.63.19
+
+### Patch Changes
+
+- [#1254](https://github.com/gradientedge/cdk-utils/pull/1254) [`314a2d9`](https://github.com/gradientedge/cdk-utils/commit/314a2d9427c650d505d4574fa29962be17d1fb15) Thanks [@hemalshah-gradientedge](https://github.com/hemalshah-gradientedge)! - Ignore storage account SKU changes after creation to avoid conflicting with Azure redundancy migrations.
+- Updated dependencies [[`314a2d9`](https://github.com/gradientedge/cdk-utils/commit/314a2d9427c650d505d4574fa29962be17d1fb15)]:
+  - @gradientedge/cdk-utils-azure@2.63.1
+
 ## 11.63.18
 
 ### Patch Changes

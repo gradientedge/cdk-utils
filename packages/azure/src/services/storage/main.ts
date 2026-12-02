@@ -54,6 +54,7 @@ import {
 export class AzureStorageManager {
   /**
    * @summary Method to create a new storage account
+   * SKU is used on creation but changes are ignored on subsequent updates.
    * @param id scoped id of the resource
    * @param scope scope in which this resource is defined
    * @param props storage account properties
@@ -100,7 +101,11 @@ export class AzureStorageManager {
           ...props.tags,
         },
       },
-      { parent: scope, ...resourceOptions }
+      {
+        parent: scope,
+        ...resourceOptions,
+        ignoreChanges: [...new Set([...(resourceOptions?.ignoreChanges ?? []), 'sku'])],
+      }
     )
 
     if (!props.skipBlobServiceProperties) {
