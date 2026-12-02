@@ -398,6 +398,70 @@ describe('TestCloudflareWorkerSite', () => {
       fs.rmSync(configDirectory, { recursive: true, force: true })
     }
   })
+
+  test('translates per-entrypoint cache settings and cross-version caching', () => {
+    const configDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'worker-site-exports-'))
+    const originalScript = stack.construct.props.siteWorkerScript
+    const originalBindings = stack.construct.workerPlainTextBindingEnvironmentVariables
+    const originalConfig = stack.construct.props.siteWranglerConfig
+    fs.writeFileSync(
+      path.join(configDirectory, 'wrangler.jsonc'),
+      JSON.stringify({
+        cache: { enabled: true, cross_version_cache: true },
+        exports: {
+          default: { type: 'worker', cache: { enabled: false } },
+          Cached: { type: 'worker', cache: { enabled: true } },
+          Inherited: { type: 'worker' },
+          Counter: { type: 'durable-object', storage: 'sqlite' },
+        },
+      })
+    )
+    try {
+      stack.construct.props.siteWranglerConfig = configDirectory
+      stack.construct.testTranslateWorkersBaseConfig()
+      expect(stack.construct.props.siteWorkerScript.cacheOptions).toStrictEqual({
+        enabled: true,
+        crossVersionCache: true,
+      })
+      expect(stack.construct.props.siteWorkerScript.exports).toStrictEqual({
+        default: { type: 'worker', cache: { enabled: false } },
+        Cached: { type: 'worker', cache: { enabled: true } },
+        Inherited: { type: 'worker' },
+      })
+    } finally {
+      stack.construct.props.siteWranglerConfig = originalConfig
+      stack.construct.props.siteWorkerScript = originalScript
+      stack.construct.workerPlainTextBindingEnvironmentVariables = originalBindings
+      fs.rmSync(configDirectory, { recursive: true, force: true })
+    }
+  })
+
+  test.each([
+    ['only Durable Object entries', { Counter: { type: 'durable-object', storage: 'sqlite' } }],
+    ['no exports map', undefined],
+  ])('leaves exports to the script props when the Wrangler config has %s', (_label, exports) => {
+    const configDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'worker-site-no-exports-'))
+    const originalScript = stack.construct.props.siteWorkerScript
+    const originalBindings = stack.construct.workerPlainTextBindingEnvironmentVariables
+    const originalConfig = stack.construct.props.siteWranglerConfig
+    const scriptExports = { Configured: { type: 'worker', cache: { enabled: true } } }
+    fs.writeFileSync(
+      path.join(configDirectory, 'wrangler.jsonc'),
+      JSON.stringify({ cache: { enabled: true }, exports })
+    )
+    try {
+      stack.construct.props.siteWranglerConfig = configDirectory
+      stack.construct.props.siteWorkerScript = { ...originalScript, exports: scriptExports }
+      stack.construct.testTranslateWorkersBaseConfig()
+      expect(stack.construct.props.siteWorkerScript.cacheOptions).toStrictEqual({ enabled: true })
+      expect(stack.construct.props.siteWorkerScript.exports).toBe(scriptExports)
+    } finally {
+      stack.construct.props.siteWranglerConfig = originalConfig
+      stack.construct.props.siteWorkerScript = originalScript
+      stack.construct.workerPlainTextBindingEnvironmentVariables = originalBindings
+      fs.rmSync(configDirectory, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('TestCloudflareWorkerSite', () => {

@@ -122,6 +122,14 @@ and `_redirects` in that directory are read as UTF-8 and passed to Pulumi as
 reading existing files fail provisioning. Ensure the asset build/copy step finishes before
 running Pulumi so these files are available.
 
+`cache.enabled` and `cache.cross_version_cache` become the script's `cacheOptions`. Entries of
+type `worker` in the `exports` map (`default` is the default export) are passed as the script's
+`exports`, so each entrypoint keeps its own `cache.enabled` override, for example an uncached
+gateway in front of a cached named entrypoint. Other `exports` entries, such as Durable Object
+classes, are skipped: the script resource can't declare their storage, so declare Durable Objects
+with `migrations`, which Cloudflare accepts alongside `worker` entries. When the configuration has
+no `worker` entries, `siteWorkerScript.exports` is used.
+
 ## Development
 
 ### Setup

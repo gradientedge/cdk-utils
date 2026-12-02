@@ -12,7 +12,7 @@ import {
   Zone,
   ZoneSetting,
 } from '@pulumi/cloudflare'
-import { WorkersScriptBinding } from '@pulumi/cloudflare/types/input.js'
+import { WorkersScriptBinding, WorkersScriptExports } from '@pulumi/cloudflare/types/input.js'
 import { ComponentResourceOptions, Output } from '@pulumi/pulumi'
 import * as std from '@pulumi/std'
 import { parse } from 'jsonc-parser'
@@ -21,10 +21,17 @@ import { CommonCloudflareConstruct } from '../../common/index.js'
 
 import { CloudflareWorkerSiteProps } from './types.js'
 
+/** An entry in a Wrangler `exports` map. */
+interface WranglerExport {
+  type?: string
+  cache?: { enabled?: boolean }
+}
+
 /**
  * Provides a construct to create and deploy a cloudflare worker site.
  * Wrangler asset directories are resolved relative to their configuration file;
  * optional _headers and _redirects files are forwarded to the Workers asset configuration.
+ * Per-entrypoint cache settings from the Wrangler `exports` map are forwarded to the Workers script.
  * @example
  * import { CloudflareWorkerSite, CloudflareWorkerSiteProps } '@gradientedge/cdk-utils'
  * import { Construct } from 'constructs'
@@ -135,7 +142,8 @@ export class CloudflareWorkerSite extends CommonCloudflareConstruct {
       main?: string
       compatibility_date?: string
       compatibility_flags?: string[]
-      cache?: { enabled?: boolean }
+      cache?: { enabled?: boolean; cross_version_cache?: boolean }
+      exports?: Record<string, WranglerExport>
       observability?: {
         enabled?: boolean
         head_sampling_rate?: number
@@ -162,8 +170,14 @@ export class CloudflareWorkerSite extends CommonCloudflareConstruct {
       compatibilityDate: wranglerConfig.compatibility_date ?? this.props.siteWorkerScript?.compatibilityDate,
       compatibilityFlags: wranglerConfig.compatibility_flags ?? this.props.siteWorkerScript?.compatibilityFlags,
       cacheOptions: wranglerConfig.cache
-        ? { enabled: wranglerConfig.cache.enabled }
+        ? {
+            enabled: wranglerConfig.cache.enabled,
+            ...(wranglerConfig.cache.cross_version_cache === undefined
+              ? {}
+              : { crossVersionCache: wranglerConfig.cache.cross_version_cache }),
+          }
         : this.props.siteWorkerScript?.cacheOptions,
+      exports: this.translateWorkerEntrypointExports(wranglerConfig.exports) ?? this.props.siteWorkerScript?.exports,
       observability: wranglerConfig.observability
         ? {
             enabled: wranglerConfig.observability.enabled ?? false,
@@ -197,6 +211,30 @@ export class CloudflareWorkerSite extends CommonCloudflareConstruct {
           }
         : this.props.siteWorkerScript?.assets,
     }
+  }
+
+  /**
+   * @summary Translate the Worker entrypoints declared in a Wrangler `exports` map
+   * @param exports the Wrangler `exports` map, keyed by export name (`default` is the default export)
+   * @returns the `worker` entries with their per-entrypoint cache settings, or `undefined` when there are none
+   * @remarks
+   * Only `type: "worker"` entries are translated. Other entries, such as Durable Object classes, are skipped: the Workers
+   * script resource cannot declare their storage, so their lifecycle stays with `migrations`, which Cloudflare accepts
+   * alongside `worker` entries.
+   */
+  protected translateWorkerEntrypointExports(
+    exports?: Record<string, WranglerExport>
+  ): Record<string, WorkersScriptExports> | undefined {
+    const entrypoints = Object.entries(exports ?? {}).filter(([, value]) => value.type === 'worker')
+    if (entrypoints.length === 0) return undefined
+    return Object.fromEntries(
+      entrypoints.map(([name, value]) => [
+        name,
+        value.cache?.enabled === undefined
+          ? { type: 'worker' }
+          : { type: 'worker', cache: { enabled: value.cache.enabled } },
+      ])
+    )
   }
 
   /**
