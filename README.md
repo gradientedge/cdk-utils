@@ -132,6 +132,14 @@ and the worker script name, so it stays the same between deployments. Set `worke
 patterns listed in `.assetsignore` are also left out, matched the same way as Wrangler; an
 `.assetsignore` file that isn't UTF-8 or contains a null character fails provisioning.
 
+`cache.enabled` and `cache.cross_version_cache` become the script's `cacheOptions`. Entries of
+type `worker` in the `exports` map (`default` is the default export) are passed as the script's
+`exports`, so each entrypoint keeps its own `cache.enabled` override, for example an uncached
+gateway in front of a cached named entrypoint. Other `exports` entries, such as Durable Object
+classes, are skipped: the script resource can't declare their storage, so declare Durable Objects
+with `migrations`, which Cloudflare accepts alongside `worker` entries. When the configuration has
+no `worker` entries, `siteWorkerScript.exports` is used.
+
 ## Development
 
 ### Setup
