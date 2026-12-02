@@ -436,7 +436,7 @@ describe('TestCloudflareWorkerSite', () => {
     }
   })
 
-  test('stages the assets again on each run, at a stable path for each worker', () => {
+  test('stages the assets at a path that only changes with the worker and the staged contents', () => {
     const configDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'worker-site-restage-'))
     const assetsDirectory = path.join(configDirectory, 'public')
     fs.mkdirSync(assetsDirectory)
@@ -449,15 +449,85 @@ describe('TestCloudflareWorkerSite', () => {
     const uploadDirectories: string[] = []
     try {
       uploadDirectories.push(translateAssetsDirectory(configDirectory, 'worker-a'))
+      uploadDirectories.push(translateAssetsDirectory(configDirectory, 'worker-a'))
       fs.rmSync(path.join(assetsDirectory, 'removed.html'))
       uploadDirectories.push(translateAssetsDirectory(configDirectory, 'worker-a'))
       uploadDirectories.push(translateAssetsDirectory(configDirectory, 'worker-b'))
 
-      const [first, second, otherWorker] = uploadDirectories
-      expect(second).toBe(first)
-      expect(listFiles(second)).toEqual(['index.html'])
-      expect(otherWorker).not.toBe(first)
+      const [first, unchanged, changed, otherWorker] = uploadDirectories
+      expect(unchanged).toBe(first)
+      expect(changed).not.toBe(first)
+      expect(listFiles(changed)).toEqual(['index.html'])
+      // Staging again never changes or removes a copy another run may still be uploading
+      expect(listFiles(first)).toEqual(['index.html', 'removed.html'])
+      expect(otherWorker).not.toBe(changed)
       expect(listFiles(otherWorker)).toEqual(['index.html'])
+      const stagingKeys = new Set(uploadDirectories.map(directory => path.basename(directory).split('-')[0]))
+      const unfinishedCopies = fs
+        .readdirSync(path.dirname(first))
+        .filter(entry => [...stagingKeys].some(key => entry.startsWith(`.${key}-`)))
+      expect(unfinishedCopies).toEqual([])
+    } finally {
+      fs.rmSync(configDirectory, { recursive: true, force: true })
+      for (const directory of uploadDirectories) fs.rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  test('surfaces a failure to put the staged copy in place, without leaving it behind', () => {
+    const configDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'worker-site-rename-failure-'))
+    const assetsDirectory = path.join(configDirectory, 'public')
+    fs.mkdirSync(assetsDirectory)
+    fs.writeFileSync(
+      path.join(configDirectory, 'wrangler.jsonc'),
+      JSON.stringify({ assets: { directory: './public' } })
+    )
+    fs.writeFileSync(path.join(assetsDirectory, '_headers'), '')
+    fs.writeFileSync(path.join(assetsDirectory, 'index.html'), '')
+    const stagingRoot = path.join(os.tmpdir(), 'cdk-utils-cloudflare', 'worker-assets')
+    const renameError = Object.assign(new Error('permission denied'), { code: 'EACCES' })
+    const renameSync = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
+      throw renameError
+    })
+    const before = fs.existsSync(stagingRoot) ? new Set(fs.readdirSync(stagingRoot)) : new Set<string>()
+    try {
+      expect(() => translateAssetsDirectory(configDirectory, 'rename-failure-worker')).toThrow(renameError)
+      expect(fs.readdirSync(stagingRoot).filter(entry => !before.has(entry))).toEqual([])
+    } finally {
+      renameSync.mockRestore()
+      fs.rmSync(configDirectory, { recursive: true, force: true })
+    }
+  })
+
+  test("removes a worker's staged copies last used more than a day ago", () => {
+    const configDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'worker-site-prune-'))
+    const assetsDirectory = path.join(configDirectory, 'public')
+    fs.mkdirSync(assetsDirectory)
+    fs.writeFileSync(
+      path.join(configDirectory, 'wrangler.jsonc'),
+      JSON.stringify({ assets: { directory: './public' } })
+    )
+    fs.writeFileSync(path.join(assetsDirectory, '_headers'), '')
+    fs.writeFileSync(path.join(assetsDirectory, 'index.html'), 'first')
+    const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000)
+    const uploadDirectories: string[] = []
+    try {
+      const reused = translateAssetsDirectory(configDirectory, 'prune-worker')
+      uploadDirectories.push(reused)
+      fs.utimesSync(reused, twoDaysAgo, twoDaysAgo)
+      // Staging the same contents again reuses the copy and marks it as used
+      expect(translateAssetsDirectory(configDirectory, 'prune-worker')).toBe(reused)
+      expect(fs.statSync(reused).mtimeMs).toBeGreaterThan(twoDaysAgo.getTime())
+
+      fs.writeFileSync(path.join(assetsDirectory, 'index.html'), 'second')
+      const recent = translateAssetsDirectory(configDirectory, 'prune-worker')
+      uploadDirectories.push(recent)
+      expect(fs.existsSync(reused)).toBe(true)
+
+      fs.utimesSync(reused, twoDaysAgo, twoDaysAgo)
+      fs.writeFileSync(path.join(assetsDirectory, 'index.html'), 'third')
+      uploadDirectories.push(translateAssetsDirectory(configDirectory, 'prune-worker'))
+      expect(fs.existsSync(reused)).toBe(false)
+      expect(fs.existsSync(recent)).toBe(true)
     } finally {
       fs.rmSync(configDirectory, { recursive: true, force: true })
       for (const directory of uploadDirectories) fs.rmSync(directory, { recursive: true, force: true })
