@@ -1,5 +1,17 @@
 # @gradientedge/cdk-utils-cloudflare
 
+## 2.31.0
+
+### Minor Changes
+
+- [#1256](https://github.com/gradientedge/cdk-utils/pull/1256) [`2867dd3`](https://github.com/gradientedge/cdk-utils/commit/2867dd3cb8f1e0fbf88250259e89aa2a83561d55) Thanks [@jameswiltshire](https://github.com/jameswiltshire)! - feat: forward Wrangler per-entrypoint cache and cross-version cache settings to Workers scripts
+
+### Patch Changes
+
+- [#1252](https://github.com/gradientedge/cdk-utils/pull/1252) [`cc059e1`](https://github.com/gradientedge/cdk-utils/commit/cc059e1eb2b85a5b94c13b203cea19de23a992b8) Thanks [@jameswiltshire](https://github.com/jameswiltshire)! - fix: don't upload the static asset _headers, _redirects and .assetsignore files as Workers assets
+
+- [#1252](https://github.com/gradientedge/cdk-utils/pull/1252) [`9bc6d3f`](https://github.com/gradientedge/cdk-utils/commit/9bc6d3f7345c55ddb32778a65bb3be89626dc3fc) Thanks [@jameswiltshire](https://github.com/jameswiltshire)! - fix: don't upload Workers assets matching the patterns in .assetsignore
+
 ## 2.30.0
 
 ### Minor Changes
