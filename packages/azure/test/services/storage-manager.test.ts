@@ -274,6 +274,39 @@ describe('TestAzureStorageConstruct - Default Values', () => {
     expect(await outputToPromise(account.sku)).toEqual({ name: 'Standard_GRS' })
   })
 
+  test.each([
+    { existing: undefined, expected: ['sku'] },
+    { existing: ['location', 'sku'], expected: ['location', 'sku'] },
+  ])('ignores SKU changes while preserving resource options: $expected', ({ existing, expected }) => {
+    const scope = minimalStorageStack.construct
+    const capturedOptions = new Map<string, pulumi.ResourceOptions>()
+    const account = scope.storageManager.createStorageAccount(
+      'test-ignore-sku',
+      scope,
+      {
+        accountName: 'test-ignore-sku',
+        resourceGroupName: 'test-rg-dev',
+        kind: 'StorageV2',
+        sku: { name: 'Standard_GRS' },
+      },
+      {
+        ignoreChanges: existing,
+        protect: true,
+        transformations: [
+          args => {
+            capturedOptions.set(args.type, args.opts)
+            return undefined
+          },
+        ],
+      }
+    )
+
+    expect(account).toBeDefined()
+    expect(capturedOptions.get('azure-native:storage:StorageAccount')?.ignoreChanges).toEqual(expected)
+    expect(capturedOptions.get('azure-native:storage:StorageAccount')?.protect).toBe(true)
+    expect(capturedOptions.get('azure-native:storage:BlobServiceProperties')?.ignoreChanges).toEqual(existing)
+  })
+
   test('storage account uses default kind when not provided', async () => {
     await outputToPromise(
       pulumi.all([minimalStorageStack.construct.storageAccount.kind]).apply(([kind]) => {
