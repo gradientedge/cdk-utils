@@ -119,7 +119,7 @@ export class AzureRestApi extends CommonAzureConstruct {
         },
         undefined,
         undefined,
-        { protect: true, ignoreChanges: ['hostnameConfigurations'] }
+        { protect: true, ignoreChanges: ['hostnameConfigurations', 'enableClientCertificate'] }
       )
       this.api.id = this.api.apim.id
       this.api.name = this.api.apim.name
