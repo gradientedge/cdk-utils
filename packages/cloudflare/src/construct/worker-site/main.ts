@@ -24,6 +24,9 @@ import { CommonCloudflareConstruct } from '../../common/index.js'
 
 import { CloudflareWorkerSiteProps } from './types.js'
 
+/** How long a worker's staged asset copy is kept after it was last used, in milliseconds */
+const STALE_WORKER_ASSETS_COPY_MS = 24 * 60 * 60 * 1000
+
 /** An entry in a Wrangler `exports` map. */
 interface WranglerExport {
   type?: string
@@ -255,8 +258,13 @@ export class CloudflareWorkerSite extends CommonCloudflareConstruct {
    * as static files (e.g. `GET /_headers`). Like Wrangler, this leaves them and `.assetsignore` out when they are at the
    * root of the directory (a file of the same name in a subdirectory is still uploaded), and leaves out the paths
    * matching the gitignore-style patterns in `.assetsignore`. Without any of these root files the directory is used as
-   * it is. The staged copy's path depends only on the asset directory and the script name, so it stays the same
-   * between deployments.
+   * it is.
+   *
+   * The copy is staged in a temporary directory, then renamed to a path named after the asset directory, the script
+   * name and the staged contents, so it stays the same between deployments while the assets don't change. A staged
+   * copy is never changed or removed once it's in place, so runs that stage the same worker at the same time (e.g.
+   * parallel test files or deployments on one machine) can't remove each other's copy: a run that finds the copy
+   * already in place uses it, as its contents are the same. A worker's copies last used more than a day ago are removed.
    */
   protected resolveWorkerAssetsUploadDirectory(assetsDirectory: string, scriptName?: string) {
     const workerAssetsExcludes = this.props.workerAssetsExcludes ?? ['_headers', '_redirects', '.assetsignore']
@@ -271,19 +279,72 @@ export class CloudflareWorkerSite extends CommonCloudflareConstruct {
       .update(`${assetsDirectory}\n${scriptName ?? ''}`)
       .digest('hex')
       .slice(0, 16)
-    const uploadDirectory = path.join(os.tmpdir(), 'cdk-utils-cloudflare', 'worker-assets', stagingKey)
-    fs.rmSync(uploadDirectory, { recursive: true, force: true })
-    fs.cpSync(assetsDirectory, uploadDirectory, {
-      recursive: true,
-      dereference: true,
-      filter: source => {
-        const relativePath = path.relative(assetsDirectory, source).split(path.sep).join('/')
-        if (!relativePath) return true
-        // An ignored directory is skipped whole: gitignore patterns can't re-include files below an excluded directory
-        return !ignorer.ignores(fs.statSync(source).isDirectory() ? `${relativePath}/` : relativePath)
-      },
-    })
-    return uploadDirectory
+    const stagingRoot = path.join(os.tmpdir(), 'cdk-utils-cloudflare', 'worker-assets')
+    fs.mkdirSync(stagingRoot, { recursive: true })
+    const stagingDirectory = fs.mkdtempSync(path.join(stagingRoot, `.${stagingKey}-`))
+    try {
+      fs.cpSync(assetsDirectory, stagingDirectory, {
+        recursive: true,
+        dereference: true,
+        filter: source => {
+          const relativePath = path.relative(assetsDirectory, source).split(path.sep).join('/')
+          if (!relativePath) return true
+          // An ignored directory is skipped whole: gitignore patterns can't re-include files below an excluded directory
+          return !ignorer.ignores(fs.statSync(source).isDirectory() ? `${relativePath}/` : relativePath)
+        },
+      })
+      const uploadDirectory = path.join(stagingRoot, `${stagingKey}-${this.hashDirectoryFiles(stagingDirectory)}`)
+      try {
+        fs.renameSync(stagingDirectory, uploadDirectory)
+      } catch (error) {
+        // Another run put the same contents in place first
+        if (!fs.existsSync(uploadDirectory)) throw error
+        const now = new Date()
+        fs.utimesSync(uploadDirectory, now, now)
+      }
+      this.removeStaleWorkerAssetsCopies(stagingRoot, stagingKey, uploadDirectory)
+      return uploadDirectory
+    } finally {
+      fs.rmSync(stagingDirectory, { recursive: true, force: true })
+    }
+  }
+
+  /**
+   * @summary Hash the files in a directory: their relative paths and contents, in a stable order
+   * @param directory the directory to hash
+   * @returns the first 16 hex characters of the SHA-256 hash
+   */
+  protected hashDirectoryFiles(directory: string) {
+    const hash = createHash('sha256')
+    const files = fs
+      .readdirSync(directory, { recursive: true, encoding: 'utf8' })
+      .filter(file => fs.statSync(path.join(directory, file)).isFile())
+      .map(file => file.split(path.sep).join('/'))
+      .sort()
+    for (const file of files) {
+      const contents = fs.readFileSync(path.join(directory, file))
+      hash.update(`${file}\0${contents.length}\0`).update(contents)
+    }
+    return hash.digest('hex').slice(0, 16)
+  }
+
+  /**
+   * @summary Remove a worker's staged asset copies, finished or not, that were last used more than a day ago
+   * @param stagingRoot the directory the copies are staged in
+   * @param stagingKey the key naming the worker's copies
+   * @param currentDirectory the copy in use, which is kept
+   */
+  protected removeStaleWorkerAssetsCopies(stagingRoot: string, stagingKey: string, currentDirectory: string) {
+    const cutoff = Date.now() - STALE_WORKER_ASSETS_COPY_MS
+    for (const entry of fs.readdirSync(stagingRoot)) {
+      const entryPath = path.join(stagingRoot, entry)
+      const isWorkerCopy =
+        entry === stagingKey || entry.startsWith(`${stagingKey}-`) || entry.startsWith(`.${stagingKey}-`)
+      if (!isWorkerCopy || entryPath === currentDirectory) continue
+      // Another run may have removed it already
+      const stats = fs.statSync(entryPath, { throwIfNoEntry: false })
+      if (stats && stats.mtimeMs < cutoff) fs.rmSync(entryPath, { recursive: true, force: true })
+    }
   }
 
   /**

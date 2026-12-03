@@ -125,8 +125,11 @@ running Pulumi so these files are available.
 By default, `_headers`, `_redirects` and `.assetsignore` at the root of the asset directory are
 not uploaded as assets, so they can't be requested as static files. The Pulumi provider uploads
 every file in `assets.directory`, so matching assets are copied to a staging directory under the
-system temporary directory and excluded from the copy. Its path depends only on the asset directory
-and the worker script name, so it stays the same between deployments. Set `workerAssetsExcludes` on
+system temporary directory and excluded from the copy. Its path depends on the asset directory, the
+worker script name and the staged contents, so it stays the same between deployments while the assets
+don't change. A staged copy is never changed or removed once it's in place, so runs that stage the
+same worker at the same time (e.g. parallel tests or deployments on one machine) don't interfere, and
+a worker's copies are removed a day after they were last used. Set `workerAssetsExcludes` on
 `CloudflareWorkerSiteProps` to customize the excluded paths; it defaults to
 `['_headers', '_redirects', '.assetsignore']`. Files and directories matching the gitignore-style
 patterns listed in `.assetsignore` are also left out, matched the same way as Wrangler; an
