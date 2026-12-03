@@ -1,5 +1,11 @@
 # @gradientedge/cdk-utils-cloudflare
 
+## 2.31.1
+
+### Patch Changes
+
+- [#1258](https://github.com/gradientedge/cdk-utils/pull/1258) [`ff0e699`](https://github.com/gradientedge/cdk-utils/commit/ff0e699533d0dbe4afdc4b0a0833cc3bfe965c4d) Thanks [@jameswiltshire](https://github.com/jameswiltshire)! - fix: stage Workers static assets safely when several runs stage the same worker at once
+
 ## 2.31.0
 
 ### Minor Changes
