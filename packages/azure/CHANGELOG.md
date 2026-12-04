@@ -1,5 +1,11 @@
 # @gradientedge/cdk-utils-azure
 
+## 2.63.2
+
+### Patch Changes
+
+- [#1260](https://github.com/gradientedge/cdk-utils/pull/1260) [`4991667`](https://github.com/gradientedge/cdk-utils/commit/49916675879dfaa8984b8f59f71274d9779ec074) Thanks [@hemalshah-gradientedge](https://github.com/hemalshah-gradientedge)! - feat: ignore enableClientCertificate in apim
+
 ## 2.63.1
 
 ### Patch Changes
