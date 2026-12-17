@@ -70,7 +70,23 @@ export class CommonAzureStack extends ComponentResource {
    * @returns The stack properties
    */
   protected determineConstructProps(props: CommonAzureStackProps) {
-    return _.merge(
+    const isDrValue = process.env.IS_DR
+    if (isDrValue !== undefined && isDrValue !== 'true' && isDrValue !== 'false') {
+      throw new Error(`Invalid IS_DR value: ${isDrValue}; expected true or false`)
+    }
+    const isDr = isDrValue === 'true'
+    const stageContext = this.determineStageContexts()
+    const stageRegionContext = this.determineStageRegionContexts()
+    const { dr: stageDr, ...regularStageContext } = stageContext
+    const { dr: stageRegionDr, ...regularStageRegionContext } = stageRegionContext
+    if (
+      isDr &&
+      ((stageDr !== undefined && !_.isPlainObject(stageDr)) ||
+        (stageRegionDr !== undefined && !_.isPlainObject(stageRegionDr)))
+    ) {
+      throw new Error('The dr context must be an object')
+    }
+    const resolved = _.merge(
       {},
       props,
       {
@@ -82,9 +98,14 @@ export class CommonAzureStack extends ComponentResource {
       },
       this.determineExtraContexts(),
       this.determineRegionContexts(),
-      this.determineStageContexts(),
-      this.determineStageRegionContexts()
+      isDr ? regularStageContext : stageContext,
+      isDr ? regularStageRegionContext : stageRegionContext
     )
+    if (isDr) {
+      _.assign(resolved, _.cloneDeep(stageDr), _.cloneDeep(stageRegionDr))
+    }
+    resolved.isDr = isDr
+    return resolved
   }
 
   /**
@@ -126,7 +147,8 @@ export class CommonAzureStack extends ComponentResource {
    */
   protected determineRegionContexts() {
     const debug = this.config.getBoolean('debug')
-    const location = this.config.get('location')
+    const location =
+      process.env.IS_DR === 'true' ? (process.env.LOCATION ?? this.config.get('location')) : this.config.get('location')
     const regionContextPath = this.config.get('regionContextPath')
     if (!location || !regionContextPath) {
       if (debug) console.debug(`No region context provided. Using default context properties`)
@@ -185,11 +207,15 @@ export class CommonAzureStack extends ComponentResource {
    * - Loads `{stageRegionContextPath}/{stage}.{location}.json` if present
    * - Has the highest priority in the configuration hierarchy
    * - Primary use is to override config for a specific stage+region combination (e.g., prd.uksouth.json)
+   * - When IS_DR=true, applies its `dr` object as the final configuration overlay
    */
   protected determineStageRegionContexts() {
     const debug = this.config.getBoolean('debug')
     const stage = process.env.STAGE ?? this.config.get('stage')
-    const location = this.config.get('location') ?? process.env.LOCATION
+    const location =
+      process.env.IS_DR === 'true'
+        ? (process.env.LOCATION ?? this.config.get('location'))
+        : (this.config.get('location') ?? process.env.LOCATION)
     const stageRegionContextPath = this.config.get('stageRegionContextPath')
     if (!stage || !location || !stageRegionContextPath) {
       if (debug) console.debug(`No stage-region context provided. Using default context properties`)
