@@ -18,7 +18,7 @@ The primary configuration interface. All properties are passed through the CDK c
 | `stackName` | `string` | No | Override the CloudFormation stack name |
 | `extraContexts` | `string[]` | No | Paths to additional context JSON files |
 | `regionContextPath` | `string` | No | Directory containing region-specific context files (AWS and Azure only) |
-| `stageContextPath` | `string` | No | Directory containing stage context files (default: `cdk-env` for AWS, `pulumi-env` for Azure) |
+| `stageContextPath` | `string` | No | Directory containing stage context files (default: `cdk-env` for AWS, `env` for Azure) |
 | `stageRegionContextPath` | `string` | No | Directory containing stage-region-specific context files (AWS and Azure only) |
 
 ### Resource Naming Properties
@@ -135,6 +135,27 @@ Region, stage, and stage-region contexts all follow the same convention — a di
 | Stage-region (Azure) | `stageRegionContextPath` | `stage` + `location` | `pulumi-env-region/dev.uksouth.json` |
 
 If the resolved file doesn't exist, the layer is silently skipped.
+
+### Azure secondary deployments
+
+Set `IS_DR=true` to select a secondary deployment. The Azure stack exposes `props.isDr` and optionally applies a `dr`
+object from the stage or stage-location context. The client-defined `dr` properties are applied after the normal context layers:
+each top-level property replaces the corresponding value, including complete objects and arrays. If both contexts
+contain `dr`, the stage-location properties take precedence. Primary merge behavior is unchanged. For example:
+
+```json
+{
+  "dr": { "deploymentMode": "passive", "targets": ["secondary"] }
+}
+```
+
+If no `dr` overlay is configured, the normal context values remain in use, including any primary settings.
+
+For secondary deployments `LOCATION` takes precedence over the Pulumi location when selecting location and
+stage-location files; it does not set `props.location`. `IS_DR=false` or an unset value selects the existing primary
+behavior; other values fail. The calling application is responsible for choosing the location, resolving its own
+region-specific settings and selecting the appropriate state backend. A location alone does not distinguish primary
+and secondary deployments.
 
 ### Why This Order
 
