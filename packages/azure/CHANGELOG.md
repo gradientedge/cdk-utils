@@ -1,5 +1,11 @@
 # @gradientedge/cdk-utils-azure
 
+## 2.64.0
+
+### Minor Changes
+
+- [#1267](https://github.com/gradientedge/cdk-utils/pull/1267) [`edf5a79`](https://github.com/gradientedge/cdk-utils/commit/edf5a7963f2e8a1df691ba0e4252e0b2f7b9f0ac) Thanks [@hemalshah-gradientedge](https://github.com/hemalshah-gradientedge)! - Add DR deployment detection and generic DR configuration overlays for Azure stacks.
+
 ## 2.63.2
 
 ### Patch Changes
