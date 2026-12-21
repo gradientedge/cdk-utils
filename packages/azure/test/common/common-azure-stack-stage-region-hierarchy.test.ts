@@ -166,6 +166,125 @@ describe('CommonAzureStack - DR configuration', () => {
       location: AzureLocation.UKSouth,
     })
 
+  describe('CommonAzureStack - paired DR stage-region configuration', () => {
+    const originalIsDr = process.env.IS_DR
+    const originalLocation = process.env.LOCATION
+    const originalStage = process.env.STAGE
+    const originalConfig = { ...pulumi.runtime.allConfig() }
+
+    function makeStack(
+      target: string,
+      primaryLocation?: string,
+      primaryLocations?: Record<string, string>,
+      stagePrimaryLocations?: Record<string, string>
+    ) {
+      process.env.STAGE = 'tst'
+      process.env.LOCATION = target
+      pulumi.runtime.setAllConfig({
+        'project:stage': 'tst',
+        'project:location': target,
+        'project:stageRegionContextPath': 'packages/azure/test/common/env-region',
+        ...(primaryLocation === undefined ? {} : { 'project:drPrimaryLocation': primaryLocation }),
+        ...(primaryLocations === undefined ? {} : { 'project:drPrimaryLocations': JSON.stringify(primaryLocations) }),
+      })
+      class PairedStack extends TestAzureStack {
+        protected determineStageContexts() {
+          return {
+            locationConfig: { uksouth: { name: 'UK South', id: 'primary' } },
+            dr: {
+              locationConfig: { [target]: { name: target, id: 'dr' } },
+              ...(stagePrimaryLocations === undefined ? {} : { drPrimaryLocations: stagePrimaryLocations }),
+            },
+          }
+        }
+
+        protected determineRegionContexts() {
+          return {}
+        }
+      }
+      return new PairedStack(`test-paired-${target}`, { ...testStackProps })
+    }
+
+    afterEach(() => {
+      pulumi.runtime.setAllConfig(originalConfig)
+      if (originalIsDr === undefined) delete process.env.IS_DR
+      else process.env.IS_DR = originalIsDr
+      if (originalLocation === undefined) delete process.env.LOCATION
+      else process.env.LOCATION = originalLocation
+      if (originalStage === undefined) delete process.env.STAGE
+      else process.env.STAGE = originalStage
+    })
+
+    test('inherits the explicitly configured primary location override', () => {
+      process.env.IS_DR = 'true'
+      const stack = makeStack('francecentral', 'westus2')
+      expect(stack.props.resourcePrefix).toBe('westus2-primary')
+      expect(stack.props.locationConfig).toEqual({ francecentral: { name: 'francecentral', id: 'dr' } })
+    })
+
+    test('avoids the target location primary file and applies its distinct DR override', () => {
+      process.env.IS_DR = 'true'
+      const stack = makeStack('uksouth', 'westeurope')
+      expect(stack.props.resourcePrefix).toBe('westeurope-primary')
+      expect(stack.props.deploymentTier).toBe('target-location-dr')
+      expect(stack.props.customTarget).toBe('primary-region')
+      expect(stack.props.locationConfig).toEqual({ uksouth: { name: 'uksouth', id: 'dr' } })
+    })
+
+    test('retains existing behavior when inheritance is disabled or deployment is primary', () => {
+      process.env.IS_DR = 'true'
+      expect(makeStack('uksouth').props.resourcePrefix).toBe('ge-dev-uksouth')
+      process.env.IS_DR = 'false'
+      const primary = makeStack('uksouth', 'westeurope')
+      expect(primary.props.resourcePrefix).toBe('ge-dev-uksouth')
+      expect(primary.props.deploymentTier).toBeUndefined()
+    })
+
+    test('rejects malformed primary Azure location names', () => {
+      process.env.IS_DR = 'true'
+      for (const location of ['', '../westeurope', 'UK South']) {
+        expect(() => makeStack('francecentral', location)).toThrow('Invalid drPrimaryLocation')
+      }
+    })
+
+    test('selects primary overrides from a target-location mapping and applies target DR overrides', () => {
+      process.env.IS_DR = 'true'
+      const locations = { francecentral: 'westus2', uksouth: 'westeurope' }
+      expect(makeStack('francecentral', undefined, locations).props.resourcePrefix).toBe('westus2-primary')
+      const stack = makeStack('uksouth', undefined, locations)
+      expect(stack.props.resourcePrefix).toBe('westeurope-primary')
+      expect(stack.props.deploymentTier).toBe('target-location-dr')
+    })
+
+    test('reads explicit mappings from the environment DR context', () => {
+      process.env.IS_DR = 'true'
+      const locations = { francecentral: 'westus2', uksouth: 'westeurope' }
+      const stack = makeStack('uksouth', undefined, undefined, locations)
+      expect(stack.props.resourcePrefix).toBe('westeurope-primary')
+      expect(stack.props.deploymentTier).toBe('target-location-dr')
+      expect(makeStack('francecentral', undefined, undefined, locations).props.resourcePrefix).toBe('westus2-primary')
+      process.env.IS_DR = 'false'
+      expect(makeStack('uksouth', undefined, undefined, locations).props.resourcePrefix).toBe('ge-dev-uksouth')
+    })
+
+    test('allows Pulumi config to override environment DR mappings', () => {
+      process.env.IS_DR = 'true'
+      const locations = { uksouth: 'westeurope' }
+      expect(makeStack('uksouth', 'westus2', undefined, locations).props.resourcePrefix).toBe('westus2-primary')
+      expect(makeStack('uksouth', undefined, { uksouth: 'westus2' }, locations).props.resourcePrefix).toBe(
+        'westus2-primary'
+      )
+    })
+
+    test('lets an explicit primary location override the mapping and ignores the mapping in primary deployments', () => {
+      const locations = { francecentral: 'westus2', uksouth: 'westeurope' }
+      process.env.IS_DR = 'true'
+      expect(makeStack('uksouth', 'westus2', locations).props.resourcePrefix).toBe('westus2-primary')
+      process.env.IS_DR = 'false'
+      expect(makeStack('uksouth', undefined, locations).props.resourcePrefix).toBe('ge-dev-uksouth')
+    })
+  })
+
   afterEach(() => {
     if (originalIsDr === undefined) delete process.env.IS_DR
     else process.env.IS_DR = originalIsDr
