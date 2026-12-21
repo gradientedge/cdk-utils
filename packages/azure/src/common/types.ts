@@ -5,6 +5,7 @@ import { StorageAccountArgs } from '@pulumi/azure-native/storage/index.js'
 import { Input } from '@pulumi/pulumi'
 
 import { ServicePlanProps } from '../services/app-service/types.js'
+import { FunctionAppFlexConsumptionProps } from '../services/function/types.js'
 
 import { AzureLocation, AzureRemoteBackend } from './constants.js'
 
@@ -38,6 +39,8 @@ export interface CommonAzureStackProps extends BaseProps {
   commonStorageAccountSku?: StorageAccountArgs['sku']
   /** Default zone redundancy for app service plans without a plan-specific zoneRedundant value */
   commonAppServiceZoneRedundant?: ServicePlanProps['zoneRedundant']
+  /** Override always-ready groups for Flex Consumption apps; an empty array removes all groups */
+  commonFunctionAppAlwaysReady?: NonNullable<FunctionAppFlexConsumptionProps['scaleAndConcurrency']>['alwaysReady']
   /** Remote backend configuration for Pulumi state storage */
   remoteBackend?: AzureRemoteBackendProps
   /** Global prefix applied to all resource names */

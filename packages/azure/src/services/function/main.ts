@@ -150,6 +150,7 @@ export class AzureFunctionManager {
     }
     const scaleAndConcurrency = {
       ...props.scaleAndConcurrency,
+      alwaysReady: scope.props.commonFunctionAppAlwaysReady ?? props.scaleAndConcurrency?.alwaysReady,
       instanceMemoryMB: props.scaleAndConcurrency?.instanceMemoryMB ?? 2048,
       maximumInstanceCount: props.scaleAndConcurrency?.maximumInstanceCount ?? 40,
     }
@@ -253,6 +254,7 @@ export class AzureFunctionManager {
             },
             scaleAndConcurrency: {
               ...props.scaleAndConcurrency,
+              alwaysReady: scope.props.commonFunctionAppAlwaysReady ?? props.scaleAndConcurrency?.alwaysReady,
               instanceMemoryMB: props.scaleAndConcurrency?.instanceMemoryMB ?? 2048,
               maximumInstanceCount: props.scaleAndConcurrency?.maximumInstanceCount ?? 40,
             },

@@ -1,7 +1,0 @@
-{
-  "resourcePrefix": "westeurope-primary",
-  "dr": {
-    "deploymentTier": "primary-region-dr",
-    "customTarget": "primary-region"
-  }
-}
