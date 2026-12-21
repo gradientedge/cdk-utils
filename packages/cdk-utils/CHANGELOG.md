@@ -1,5 +1,12 @@
 # @gradientedge/cdk-utils
 
+## 11.67.1
+
+### Patch Changes
+
+- Updated dependencies [[`ad9b198`](https://github.com/gradientedge/cdk-utils/commit/ad9b19895acedb6b39d2aac80a2d125cba339260)]:
+  - @gradientedge/cdk-utils-azure@2.66.1
+
 ## 11.67.0
 
 ### Minor Changes

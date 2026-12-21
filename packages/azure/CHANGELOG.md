@@ -1,5 +1,11 @@
 # @gradientedge/cdk-utils-azure
 
+## 2.66.1
+
+### Patch Changes
+
+- [`ad9b198`](https://github.com/gradientedge/cdk-utils/commit/ad9b19895acedb6b39d2aac80a2d125cba339260) Thanks [@hemalshah-gradientedge](https://github.com/hemalshah-gradientedge)! - Add a common override for Flex Consumption function app always-ready groups.
+
 ## 2.66.0
 
 ### Minor Changes
