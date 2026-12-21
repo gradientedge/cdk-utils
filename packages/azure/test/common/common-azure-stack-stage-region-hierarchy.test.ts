@@ -266,7 +266,7 @@ describe('CommonAzureStack - DR configuration', () => {
       const stack = makeStack('uksouth', undefined, undefined, locations)
       expect(stack.props.resourcePrefix).toBe('westeurope-primary')
       expect(stack.props.drPrimaryLocation).toBe('westeurope')
-      expect(stack.props.drPrimaryLocations).toEqual(locations)
+      expect(stack.props).toHaveProperty('drPrimaryLocations', locations)
       expect(stack.props.deploymentTier).toBe('target-location-dr')
       expect(makeStack('francecentral', undefined, undefined, locations).props.resourcePrefix).toBe('westus2-primary')
       process.env.IS_DR = 'false'

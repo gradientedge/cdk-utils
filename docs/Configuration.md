@@ -21,7 +21,6 @@ The primary configuration interface. All properties are passed through the CDK c
 | `stageContextPath` | `string` | No | Directory containing stage context files (default: `cdk-env` for AWS, `env` for Azure) |
 | `stageRegionContextPath` | `string` | No | Directory containing stage-region-specific context files (AWS and Azure only) |
 | `drPrimaryLocation` | `string` | No | Azure: primary Azure location whose stage-region configuration DR inherits |
-| `drPrimaryLocations` | `Record<string, string>` | No | Azure: map of DR Azure locations to primary locations, supplied through Pulumi config or the stage context's `dr` object |
 
 ### Resource Naming Properties
 

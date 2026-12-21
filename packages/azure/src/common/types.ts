@@ -56,8 +56,6 @@ export interface CommonAzureStackProps extends BaseProps {
   locationConfig?: Record<AzureLocation, AzureLocationConfig>
   /** Whether this stack is deployed to its secondary location */
   isDr?: boolean
-  /** Primary locations keyed by their DR location */
-  drPrimaryLocations?: Record<string, string>
   /** Primary location selected for the DR deployment */
   drPrimaryLocation?: string
   /** List of supported locales for the deployment */

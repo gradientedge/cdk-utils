@@ -3,4 +3,4 @@
 '@gradientedge/cdk-utils': minor
 ---
 
-Expose the resolved DR primary location and location mapping on Azure stack props.
+Expose the resolved DR primary location on Azure stack props.
