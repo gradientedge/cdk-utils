@@ -127,12 +127,6 @@ describe('CommonAzureStack - DR configuration', () => {
     }
   }
 
-  class InvalidSecondaryTestStack extends SecondaryTestStack {
-    protected determineStageRegionContexts() {
-      return { dr: 'invalid' }
-    }
-  }
-
   class StageConfiguredDrStack extends MissingSecondaryTestStack {
     protected determineStageContexts() {
       return {
@@ -219,6 +213,7 @@ describe('CommonAzureStack - DR configuration', () => {
       process.env.IS_DR = 'true'
       const stack = makeStack('francecentral', 'westus2')
       expect(stack.props.resourcePrefix).toBe('westus2-primary')
+      expect(stack.props.drPrimaryLocation).toBe('westus2')
       expect(stack.props.locationConfig).toEqual({ francecentral: { name: 'francecentral', id: 'dr' } })
     })
 
@@ -238,13 +233,21 @@ describe('CommonAzureStack - DR configuration', () => {
       const primary = makeStack('uksouth', 'westeurope')
       expect(primary.props.resourcePrefix).toBe('ge-dev-uksouth')
       expect(primary.props.deploymentTier).toBeUndefined()
+      expect(primary.props.drPrimaryLocation).toBeUndefined()
     })
 
-    test('rejects malformed primary Azure location names', () => {
+    test('skips primary region inheritance when no stage-region context path is configured', () => {
       process.env.IS_DR = 'true'
-      for (const location of ['', '../westeurope', 'UK South']) {
-        expect(() => makeStack('francecentral', location)).toThrow('Invalid drPrimaryLocation')
-      }
+      process.env.STAGE = 'tst'
+      process.env.LOCATION = 'francecentral'
+      pulumi.runtime.setAllConfig({
+        'project:stage': 'tst',
+        'project:location': 'francecentral',
+        'project:drPrimaryLocation': 'westus2',
+      })
+      const stack = new TestAzureStack('test-no-stage-region-path', { ...testStackProps })
+      expect(stack.props.isDr).toBe(true)
+      expect(stack.props.resourcePrefix).toBeUndefined()
     })
 
     test('selects primary overrides from a target-location mapping and applies target DR overrides', () => {
@@ -253,6 +256,7 @@ describe('CommonAzureStack - DR configuration', () => {
       expect(makeStack('francecentral', undefined, locations).props.resourcePrefix).toBe('westus2-primary')
       const stack = makeStack('uksouth', undefined, locations)
       expect(stack.props.resourcePrefix).toBe('westeurope-primary')
+      expect(stack.props.drPrimaryLocation).toBe('westeurope')
       expect(stack.props.deploymentTier).toBe('target-location-dr')
     })
 
@@ -261,6 +265,8 @@ describe('CommonAzureStack - DR configuration', () => {
       const locations = { francecentral: 'westus2', uksouth: 'westeurope' }
       const stack = makeStack('uksouth', undefined, undefined, locations)
       expect(stack.props.resourcePrefix).toBe('westeurope-primary')
+      expect(stack.props.drPrimaryLocation).toBe('westeurope')
+      expect(stack.props).toHaveProperty('drPrimaryLocations', locations)
       expect(stack.props.deploymentTier).toBe('target-location-dr')
       expect(makeStack('francecentral', undefined, undefined, locations).props.resourcePrefix).toBe('westus2-primary')
       process.env.IS_DR = 'false'
@@ -270,10 +276,12 @@ describe('CommonAzureStack - DR configuration', () => {
     test('allows Pulumi config to override environment DR mappings', () => {
       process.env.IS_DR = 'true'
       const locations = { uksouth: 'westeurope' }
-      expect(makeStack('uksouth', 'westus2', undefined, locations).props.resourcePrefix).toBe('westus2-primary')
-      expect(makeStack('uksouth', undefined, { uksouth: 'westus2' }, locations).props.resourcePrefix).toBe(
-        'westus2-primary'
-      )
+      const explicit = makeStack('uksouth', 'westus2', undefined, locations)
+      expect(explicit.props.resourcePrefix).toBe('westus2-primary')
+      expect(explicit.props.drPrimaryLocation).toBe('westus2')
+      const mapping = makeStack('uksouth', undefined, { uksouth: 'westus2' }, locations)
+      expect(mapping.props.resourcePrefix).toBe('westus2-primary')
+      expect(mapping.props.drPrimaryLocation).toBe('westus2')
     })
 
     test('lets an explicit primary location override the mapping and ignores the mapping in primary deployments', () => {
@@ -317,18 +325,6 @@ describe('CommonAzureStack - DR configuration', () => {
     expect(stack.props.deploymentTier).toBe('primary')
   })
 
-  test('rejects a malformed DR overlay', () => {
-    process.env.IS_DR = 'true'
-    expect(
-      () =>
-        new InvalidSecondaryTestStack('test-invalid-secondary', {
-          name: 'test-missing-secondary',
-          stage: 'qa2',
-          location: AzureLocation.UKSouth,
-        })
-    ).toThrow('dr context must be an object')
-  })
-
   test('applies client-defined DR data in the stage context', () => {
     process.env.IS_DR = 'true'
     const stack = new StageConfiguredDrStack('test-stage-dr', {
@@ -355,8 +351,10 @@ describe('CommonAzureStack - DR configuration', () => {
     expect(dr.props.locationConfig?.uksouth).toEqual({ name: 'emea', id: 'em2s', locales: ['gb', 'ie'] })
   })
 
-  test('rejects invalid DR flags instead of treating them as primary', () => {
+  test('treats a DR flag other than true as primary', () => {
     process.env.IS_DR = 'yes'
-    expect(makeStack).toThrow('Invalid IS_DR value')
+    const stack = makeStack()
+    expect(stack.props.isDr).toBe(false)
+    expect(stack.props.deploymentTier).toBe('primary')
   })
 })
