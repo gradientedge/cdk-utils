@@ -76,7 +76,7 @@ export class CommonAzureStack extends ComponentResource {
     }
     const isDr = isDrValue === 'true'
     const stageContext = this.determineStageContexts()
-    const stageRegionContext = this.determineStageRegionContexts()
+    const stageRegionContext = this.determineStageRegionContexts(stageContext)
     const { dr: stageDr, ...regularStageContext } = stageContext
     const { dr: stageRegionDr, ...regularStageRegionContext } = stageRegionContext
     if (
@@ -208,8 +208,9 @@ export class CommonAzureStack extends ComponentResource {
    * - Has the highest priority in the configuration hierarchy
    * - Primary use is to override config for a specific stage+region combination (e.g., prd.uksouth.json)
    * - When IS_DR=true, applies its `dr` object as the final configuration overlay
+   * - With drPrimaryLocation or drPrimaryLocations configured, inherits the primary file and applies `{stage}.{location}.dr.json`
    */
-  protected determineStageRegionContexts() {
+  protected determineStageRegionContexts(stageContext?: Record<string, unknown>) {
     const debug = this.config.getBoolean('debug')
     const stage = process.env.STAGE ?? this.config.get('stage')
     const location =
@@ -217,25 +218,51 @@ export class CommonAzureStack extends ComponentResource {
         ? (process.env.LOCATION ?? this.config.get('location'))
         : (this.config.get('location') ?? process.env.LOCATION)
     const stageRegionContextPath = this.config.get('stageRegionContextPath')
+    let primaryLocation = process.env.IS_DR === 'true' ? this.config.get('drPrimaryLocation') : undefined
+    if (process.env.IS_DR === 'true' && primaryLocation === undefined) {
+      const primaryLocations: Record<string, string> | undefined =
+        this.config.getObject<Record<string, string>>('drPrimaryLocations') ??
+        _.get(stageContext ?? this.determineStageContexts(), ['dr', 'drPrimaryLocations'])
+      primaryLocation = location === undefined ? undefined : primaryLocations?.[location]
+    }
+    if (primaryLocation !== undefined && !/^[a-z0-9]+$/.test(primaryLocation)) {
+      throw new Error('Invalid drPrimaryLocation; expected an Azure location name such as westeurope')
+    }
     if (!stage || !location || !stageRegionContextPath) {
+      if (primaryLocation !== undefined)
+        throw new Error('Primary region inheritance requires a stage, location, and stageRegionContextPath')
       if (debug) console.debug(`No stage-region context provided. Using default context properties`)
       return {}
     }
 
-    const stageRegionContextFilePath = path.join(appRoot.path, stageRegionContextPath, `${stage}.${location}.json`)
+    const stageRegionContextFilePath = path.join(
+      appRoot.path,
+      stageRegionContextPath,
+      `${stage}.${primaryLocation ?? location}.json`
+    )
 
     /* gracefully skip when stage-region config is missing */
+    let context: Record<string, unknown> = {}
     if (!fs.existsSync(stageRegionContextFilePath)) {
       if (debug) console.debug(`Stage-region context properties unavailable in path:${stageRegionContextFilePath}`)
-      return {}
+    } else {
+      const stageRegionContextPropsBuffer = fs.readFileSync(stageRegionContextFilePath)
+      if (debug) console.debug(`Adding stage-region contexts provided in ${stageRegionContextFilePath}`)
+      context = JSON.parse(stageRegionContextPropsBuffer.toString('utf-8'))
     }
 
-    /* read the stage-region properties */
-    const stageRegionContextPropsBuffer = fs.readFileSync(stageRegionContextFilePath)
-    if (debug) console.debug(`Adding stage-region contexts provided in ${stageRegionContextFilePath}`)
+    if (primaryLocation !== undefined) {
+      const drFilePath = path.join(appRoot.path, stageRegionContextPath, `${stage}.${location}.dr.json`)
+      if (fs.existsSync(drFilePath)) {
+        const drContext: unknown = JSON.parse(fs.readFileSync(drFilePath, 'utf-8'))
+        if (!_.isPlainObject(drContext) || (context.dr !== undefined && !_.isPlainObject(context.dr))) {
+          throw new Error('The dr context must be an object')
+        }
+        context.dr = _.assign({}, context.dr, drContext)
+      }
+    }
 
-    /* parse as JSON properties */
-    return JSON.parse(stageRegionContextPropsBuffer.toString('utf-8'))
+    return context
   }
 
   /**

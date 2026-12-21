@@ -20,6 +20,8 @@ The primary configuration interface. All properties are passed through the CDK c
 | `regionContextPath` | `string` | No | Directory containing region-specific context files (AWS and Azure only) |
 | `stageContextPath` | `string` | No | Directory containing stage context files (default: `cdk-env` for AWS, `env` for Azure) |
 | `stageRegionContextPath` | `string` | No | Directory containing stage-region-specific context files (AWS and Azure only) |
+| `drPrimaryLocation` | `string` | No | Azure: primary Azure location whose stage-region configuration DR inherits |
+| `drPrimaryLocations` | `Record<string, string>` | No | Azure: map of DR Azure locations to primary locations, supplied through Pulumi config or the stage context's `dr` object |
 
 ### Resource Naming Properties
 
@@ -156,6 +158,35 @@ stage-location files; it does not set `props.location`. `IS_DR=false` or an unse
 behavior; other values fail. The calling application is responsible for choosing the location, resolving its own
 region-specific settings and selecting the appropriate state backend. A location alone does not distinguish primary
 and secondary deployments.
+
+Set Pulumi config `drPrimaryLocation: westeurope` to inherit that Azure location's stage-region file
+instead of the DR location's regular file. The calling application or workflow supplies this pairing; cdk-utils does
+not infer it from client-specific region identifiers or `locationConfig`. The optional
+`{stage}.{location}.dr.json` file in `stageRegionContextPath` supplies a final DR overlay for the target Azure location
+(for example, `tst.uksouth.dr.json`); its top-level values
+replace those in the primary stage-region file's `dr` object and then the resolved configuration. As with other DR
+overlays, provide complete top-level objects, not partial nested updates. The primary region's regular overrides may
+contain location-specific settings; review and override them for DR as necessary. The setting is opt-in and does not
+change the behavior of deployments that omit it, and is ignored for primary deployments. Azure location names must
+use lowercase letters and digits (for example, `uksouth`). It applies to stage-region files, not `regionContextPath` files.
+
+For environment-specific pairings, declare `drPrimaryLocations` explicitly in each stage context's `dr` object:
+
+```json
+{
+  "dr": {
+    "drPrimaryLocations": {
+      "francecentral": "westus2",
+      "uksouth": "westeurope"
+    }
+  }
+}
+```
+
+In DR, the target Azure location selects its entry. Pulumi config `drPrimaryLocation` takes precedence, followed by
+Pulumi config `drPrimaryLocations`, then the environment DR mapping. No mapping is supplied by the library.
+Only mapped target locations opt in to inheritance; unmapped locations retain the existing target-location configuration
+behavior. Primary deployments ignore both settings.
 
 ### Why This Order
 
