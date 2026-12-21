@@ -1,5 +1,16 @@
 # @gradientedge/cdk-utils
 
+## 11.66.0
+
+### Minor Changes
+
+- [#1270](https://github.com/gradientedge/cdk-utils/pull/1270) [`d7b874e`](https://github.com/gradientedge/cdk-utils/commit/d7b874e932d5a0de68c3f5ac6b371bcd46d125bc) Thanks [@hemalshah-gradientedge](https://github.com/hemalshah-gradientedge)! - Add opt-in paired-primary stage-region context inheritance for DR deployments using a primary location or a location mapping.
+
+### Patch Changes
+
+- Updated dependencies [[`d7b874e`](https://github.com/gradientedge/cdk-utils/commit/d7b874e932d5a0de68c3f5ac6b371bcd46d125bc)]:
+  - @gradientedge/cdk-utils-azure@2.65.0
+
 ## 11.65.0
 
 ### Minor Changes
