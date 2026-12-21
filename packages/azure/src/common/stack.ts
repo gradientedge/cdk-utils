@@ -70,22 +70,12 @@ export class CommonAzureStack extends ComponentResource {
    * @returns The stack properties
    */
   protected determineConstructProps(props: CommonAzureStackProps) {
-    const isDrValue = process.env.IS_DR
-    if (isDrValue !== undefined && isDrValue !== 'true' && isDrValue !== 'false') {
-      throw new Error(`Invalid IS_DR value: ${isDrValue}; expected true or false`)
-    }
-    const isDr = isDrValue === 'true'
+    const isDr = process.env.IS_DR === 'true'
     const stageContext = this.determineStageContexts()
-    const stageRegionContext = this.determineStageRegionContexts(stageContext)
+    const drPrimaryLocation = this.determineDrPrimaryLocation(stageContext)
+    const stageRegionContext = this.determineStageRegionContexts(stageContext, drPrimaryLocation)
     const { dr: stageDr, ...regularStageContext } = stageContext
     const { dr: stageRegionDr, ...regularStageRegionContext } = stageRegionContext
-    if (
-      isDr &&
-      ((stageDr !== undefined && !_.isPlainObject(stageDr)) ||
-        (stageRegionDr !== undefined && !_.isPlainObject(stageRegionDr)))
-    ) {
-      throw new Error('The dr context must be an object')
-    }
     const resolved = _.merge(
       {},
       props,
@@ -101,11 +91,23 @@ export class CommonAzureStack extends ComponentResource {
       isDr ? regularStageContext : stageContext,
       isDr ? regularStageRegionContext : stageRegionContext
     )
-    if (isDr) {
-      _.assign(resolved, _.cloneDeep(stageDr), _.cloneDeep(stageRegionDr))
-    }
+    if (isDr) _.assign(resolved, _.cloneDeep(stageDr), _.cloneDeep(stageRegionDr))
     resolved.isDr = isDr
+    resolved.drPrimaryLocation = drPrimaryLocation
     return resolved
+  }
+
+  protected determineDrPrimaryLocation(stageContext?: Record<string, unknown>) {
+    if (process.env.IS_DR !== 'true') return undefined
+
+    const primaryLocation = this.config.get('drPrimaryLocation')
+    if (primaryLocation !== undefined) return primaryLocation
+
+    const location = process.env.LOCATION ?? this.config.get('location')
+    const primaryLocations: Record<string, string> | undefined =
+      this.config.getObject<Record<string, string>>('drPrimaryLocations') ??
+      _.get(stageContext ?? this.determineStageContexts(), ['dr', 'drPrimaryLocations'])
+    return location === undefined ? undefined : primaryLocations?.[location]
   }
 
   /**
@@ -210,30 +212,18 @@ export class CommonAzureStack extends ComponentResource {
    * - When IS_DR=true, applies its `dr` object as the final configuration overlay
    * - With drPrimaryLocation or drPrimaryLocations configured, inherits the primary file and applies `{stage}.{location}.dr.json`
    */
-  protected determineStageRegionContexts(stageContext?: Record<string, unknown>) {
+  protected determineStageRegionContexts(
+    stageContext?: Record<string, unknown>,
+    primaryLocation = this.determineDrPrimaryLocation(stageContext)
+  ) {
     const debug = this.config.getBoolean('debug')
     const stage = process.env.STAGE ?? this.config.get('stage')
-    const location =
-      process.env.IS_DR === 'true'
-        ? (process.env.LOCATION ?? this.config.get('location'))
-        : (this.config.get('location') ?? process.env.LOCATION)
+    const isDr = process.env.IS_DR === 'true'
+    const location = isDr
+      ? (process.env.LOCATION ?? this.config.get('location'))
+      : (this.config.get('location') ?? process.env.LOCATION)
     const stageRegionContextPath = this.config.get('stageRegionContextPath')
-    let primaryLocation = process.env.IS_DR === 'true' ? this.config.get('drPrimaryLocation') : undefined
-    if (process.env.IS_DR === 'true' && primaryLocation === undefined) {
-      const primaryLocations: Record<string, string> | undefined =
-        this.config.getObject<Record<string, string>>('drPrimaryLocations') ??
-        _.get(stageContext ?? this.determineStageContexts(), ['dr', 'drPrimaryLocations'])
-      primaryLocation = location === undefined ? undefined : primaryLocations?.[location]
-    }
-    if (primaryLocation !== undefined && !/^[a-z0-9]+$/.test(primaryLocation)) {
-      throw new Error('Invalid drPrimaryLocation; expected an Azure location name such as westeurope')
-    }
-    if (!stage || !location || !stageRegionContextPath) {
-      if (primaryLocation !== undefined)
-        throw new Error('Primary region inheritance requires a stage, location, and stageRegionContextPath')
-      if (debug) console.debug(`No stage-region context provided. Using default context properties`)
-      return {}
-    }
+    if (!stage || !location || !stageRegionContextPath) return {}
 
     const stageRegionContextFilePath = path.join(
       appRoot.path,
@@ -254,10 +244,7 @@ export class CommonAzureStack extends ComponentResource {
     if (primaryLocation !== undefined) {
       const drFilePath = path.join(appRoot.path, stageRegionContextPath, `${stage}.${location}.dr.json`)
       if (fs.existsSync(drFilePath)) {
-        const drContext: unknown = JSON.parse(fs.readFileSync(drFilePath, 'utf-8'))
-        if (!_.isPlainObject(drContext) || (context.dr !== undefined && !_.isPlainObject(context.dr))) {
-          throw new Error('The dr context must be an object')
-        }
+        const drContext = JSON.parse(fs.readFileSync(drFilePath, 'utf-8'))
         context.dr = _.assign({}, context.dr, drContext)
       }
     }
