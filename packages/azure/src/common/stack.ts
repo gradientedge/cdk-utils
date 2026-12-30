@@ -76,8 +76,9 @@ export class CommonAzureStack extends ComponentResource {
     const stageRegionContext = this.determineStageRegionContexts(stageContext, drPrimaryLocation)
     const { dr: stageDr, ...regularStageContext } = stageContext
     const { dr: stageRegionDr, ...regularStageRegionContext } = stageRegionContext
-    const resolved = _.merge(
-      {},
+    const target = {}
+    const resolved = _.mergeWith(
+      target,
       props,
       {
         extraContexts: this.config.getObject('extraContexts'),
@@ -89,9 +90,13 @@ export class CommonAzureStack extends ComponentResource {
       this.determineExtraContexts(),
       this.determineRegionContexts(),
       isDr ? regularStageContext : stageContext,
-      isDr ? regularStageRegionContext : stageRegionContext
+      isDr ? regularStageRegionContext : stageRegionContext,
+      isDr ? stageDr : undefined,
+      isDr ? stageRegionDr : undefined,
+      isDr ? this.determineDrRegionContexts(drPrimaryLocation) : undefined,
+      (_current: unknown, value: unknown, key: string, object: unknown) =>
+        object === target && key === 'locationConfig' ? _.cloneDeep(value) : undefined
     )
-    if (isDr) _.assign(resolved, _.cloneDeep(stageDr), _.cloneDeep(stageRegionDr))
     resolved.isDr = isDr
     resolved.drPrimaryLocation = drPrimaryLocation
     return resolved
@@ -136,7 +141,14 @@ export class CommonAzureStack extends ComponentResource {
       if (debug) console.debug(`Adding additional contexts provided in ${extraContextPath}`)
 
       /* parse as JSON properties */
-      extraContextProps = _.merge(extraContextProps, JSON.parse(extraContextPropsBuffer.toString('utf-8')))
+      const target = {}
+      extraContextProps = _.mergeWith(
+        target,
+        extraContextProps,
+        JSON.parse(extraContextPropsBuffer.toString('utf-8')),
+        (_current: unknown, value: unknown, key: string, object: unknown) =>
+          object === target && key === 'locationConfig' ? _.cloneDeep(value) : undefined
+      )
     })
     return extraContextProps
   }
@@ -209,8 +221,7 @@ export class CommonAzureStack extends ComponentResource {
    * - Loads `{stageRegionContextPath}/{stage}.{location}.json` if present
    * - Has the highest priority in the configuration hierarchy
    * - Primary use is to override config for a specific stage+region combination (e.g., prd.uksouth.json)
-   * - When IS_DR=true, applies its `dr` object as the final configuration overlay
-   * - With drPrimaryLocation or drPrimaryLocations configured, inherits the primary file and applies `{stage}.{location}.dr.json`
+   * - With drPrimaryLocation or drPrimaryLocations configured, inherits the primary file for DR
    */
   protected determineStageRegionContexts(
     stageContext?: Record<string, unknown>,
@@ -241,15 +252,19 @@ export class CommonAzureStack extends ComponentResource {
       context = JSON.parse(stageRegionContextPropsBuffer.toString('utf-8'))
     }
 
-    if (primaryLocation !== undefined) {
-      const drFilePath = path.join(appRoot.path, stageRegionContextPath, `${stage}.${location}.dr.json`)
-      if (fs.existsSync(drFilePath)) {
-        const drContext = JSON.parse(fs.readFileSync(drFilePath, 'utf-8'))
-        context.dr = _.assign({}, context.dr, drContext)
-      }
-    }
-
     return context
+  }
+
+  protected determineDrRegionContexts(primaryLocation?: string) {
+    const stage = process.env.STAGE ?? this.config.get('stage')
+    const location = process.env.LOCATION ?? this.config.get('location')
+    const stageRegionContextPath = this.config.get('stageRegionContextPath')
+    if (primaryLocation === undefined || !stage || !location || !stageRegionContextPath) return {}
+
+    const drFilePath = path.join(appRoot.path, stageRegionContextPath, `${stage}.${location}.dr.json`)
+    if (!fs.existsSync(drFilePath)) return {}
+
+    return JSON.parse(fs.readFileSync(drFilePath, 'utf-8'))
   }
 
   /**
