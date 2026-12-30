@@ -74,8 +74,8 @@ export class CommonAzureStack extends ComponentResource {
     const stageContext = this.determineStageContexts()
     const drPrimaryLocation = this.determineDrPrimaryLocation(stageContext)
     const stageRegionContext = this.determineStageRegionContexts(stageContext, drPrimaryLocation)
-    const { dr: stageDr, ...regularStageContext } = stageContext
-    const { dr: stageRegionDr, ...regularStageRegionContext } = stageRegionContext
+    const { dr: drStageContext, ...regularStageContext } = stageContext
+    const { dr: drStageRegionContext, ...regularStageRegionContext } = stageRegionContext
     const target = {}
     const resolved = _.mergeWith(
       target,
@@ -91,8 +91,8 @@ export class CommonAzureStack extends ComponentResource {
       this.determineRegionContexts(),
       isDr ? regularStageContext : stageContext,
       isDr ? regularStageRegionContext : stageRegionContext,
-      isDr ? stageDr : undefined,
-      isDr ? stageRegionDr : undefined,
+      isDr ? drStageContext : undefined,
+      isDr ? drStageRegionContext : undefined,
       isDr ? this.determineDrRegionContexts(drPrimaryLocation) : undefined,
       (_current: unknown, value: unknown, key: string, object: unknown) =>
         object === target && key === 'locationConfig' ? _.cloneDeep(value) : undefined

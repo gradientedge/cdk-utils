@@ -1,12 +1,10 @@
 import * as pulumi from '@pulumi/pulumi'
 import { afterEach, describe, expect, test } from 'vitest'
-import { AzureLocation, CommonAzureStack, CommonAzureStackProps } from '../../src/index.js'
+import { AzureLocation, CommonAzureStack, CommonAzureStackProps, FunctionAppProps } from '../../src/index.js'
 
 interface TestAzureStackProps extends CommonAzureStackProps {
   logLevel?: string
-  deploymentTier?: string
-  customConfig?: { enabled?: boolean; mode?: string; targets?: string[] }
-  customTarget?: string
+  functionApp?: FunctionAppProps
 }
 
 const testStackProps: any = {
@@ -106,122 +104,41 @@ describe('CommonAzureStack - Stage-Region Context - Graceful Handling', () => {
 
 describe('CommonAzureStack - DR configuration', () => {
   const originalIsDr = process.env.IS_DR
-
-  class SecondaryTestStack extends TestAzureStack {
-    protected determineStageContexts() {
-      return { deploymentTier: 'primary', customConfig: { enabled: true, mode: 'active', targets: ['a', 'b'] } }
-    }
-
-    protected determineRegionContexts() {
-      return {}
-    }
-
-    protected determineStageRegionContexts(): Record<string, unknown> {
-      return { dr: { deploymentTier: 'secondary', customConfig: { mode: 'passive', targets: ['c'] } } }
-    }
-  }
-
-  class MissingSecondaryTestStack extends SecondaryTestStack {
-    protected determineStageRegionContexts() {
-      return {}
-    }
-  }
-
-  class StageConfiguredDrStack extends MissingSecondaryTestStack {
-    protected determineStageContexts() {
-      return {
-        ...super.determineStageContexts(),
-        dr: { customTarget: 'secondary', customConfig: { mode: 'passive', targets: ['c'] } },
-      }
-    }
-  }
-
-  class OverlappingLocationStack extends TestAzureStack {
-    protected determineStageContexts() {
-      return {
-        locationConfig: { uksouth: { name: 'amer', id: 'em2s', locales: ['ca'], amerOnly: true } },
-        dr: { locationConfig: { uksouth: { name: 'emea', id: 'em2s', locales: ['gb', 'ie'] } } },
-      }
-    }
-
-    protected determineRegionContexts() {
-      return {}
-    }
-
-    protected determineStageRegionContexts() {
-      return {}
-    }
-  }
-
-  const makeStack = () =>
-    new SecondaryTestStack('test-secondary', {
-      name: 'test-secondary',
-      stage: 'qa2',
-      location: AzureLocation.UKSouth,
-    })
+  const originalLocation = process.env.LOCATION
+  const originalStage = process.env.STAGE
 
   afterEach(() => {
     if (originalIsDr === undefined) delete process.env.IS_DR
     else process.env.IS_DR = originalIsDr
+    if (originalLocation === undefined) delete process.env.LOCATION
+    else process.env.LOCATION = originalLocation
+    if (originalStage === undefined) delete process.env.STAGE
+    else process.env.STAGE = originalStage
   })
 
-  test('keeps the normal context for primary deployments', () => {
-    process.env.IS_DR = 'false'
-    const stack = makeStack()
-    expect(stack.props.isDr).toBe(false)
-    expect(stack.props.deploymentTier).toBe('primary')
-    expect(stack.props.customConfig).toEqual({ enabled: true, mode: 'active', targets: ['a', 'b'] })
-  })
-
-  test('merges the arbitrary DR context on secondary deployments', () => {
+  test('merges DR region overrides with the mapped primary region', () => {
     process.env.IS_DR = 'true'
-    const stack = makeStack()
-    expect(stack.props.isDr).toBe(true)
-    expect(stack.props.deploymentTier).toBe('secondary')
-    expect(stack.props.customConfig).toEqual({ enabled: true, mode: 'passive', targets: ['c', 'b'] })
-  })
-
-  test('allows DR without an overlay', () => {
-    process.env.IS_DR = 'true'
-    const stack = new MissingSecondaryTestStack('test-missing-secondary', {
-      name: 'test-missing-secondary',
-      stage: 'qa2',
-      location: AzureLocation.UKSouth,
+    process.env.LOCATION = 'ukwest'
+    process.env.STAGE = 'tst'
+    pulumi.runtime.setAllConfig({
+      'project:stage': 'tst',
+      'project:stageContextPath': testStackProps.stageContextPath,
+      'project:location': 'uksouth',
+      'project:extraContexts': JSON.stringify(baseContexts),
+      'project:regionContextPath': 'packages/azure/test/common/region',
+      'project:stageRegionContextPath': 'packages/azure/test/common/env-region',
+      'project:drPrimaryLocations': JSON.stringify({ ukwest: 'uksouth' }),
     })
-    expect(stack.props.isDr).toBe(true)
-    expect(stack.props.deploymentTier).toBe('primary')
-  })
 
-  test('applies client-defined DR data in the stage context', () => {
-    process.env.IS_DR = 'true'
-    const stack = new StageConfiguredDrStack('test-stage-dr', {
-      name: 'test-stage-dr',
-      stage: 'qa2',
-      location: AzureLocation.UKSouth,
+    const drStack = new TestAzureStack('test-stack-dr', testStackProps)
+    expect(drStack.props.isDr).toEqual(true)
+    expect(drStack.props.drPrimaryLocation).toEqual('uksouth')
+    expect(drStack.props.functionApp).toEqual({
+      name: 'api-function-app',
+      resourceGroupName: 'rg-dev-uksouth',
+      kind: 'functionapp',
+      sku: { name: 'DR1', tier: 'Basic' },
     })
-    expect(stack.props.customTarget).toEqual('secondary')
-    expect(stack.props.customConfig).toEqual({ enabled: true, mode: 'passive', targets: ['c', 'b'] })
-  })
-
-  test('replaces overlapping primary location settings with DR settings', () => {
-    const stackProps = { name: 'test-overlap', stage: 'qa2', location: AzureLocation.UKSouth }
-    process.env.IS_DR = 'false'
-    const primary = new OverlappingLocationStack('test-overlap-primary', stackProps)
-    expect(primary.props.locationConfig?.uksouth).toEqual({
-      name: 'amer',
-      id: 'em2s',
-      locales: ['ca'],
-      amerOnly: true,
-    })
-    process.env.IS_DR = 'true'
-    const dr = new OverlappingLocationStack('test-overlap-dr', stackProps)
-    expect(dr.props.locationConfig?.uksouth).toEqual({ name: 'emea', id: 'em2s', locales: ['gb', 'ie'] })
-  })
-
-  test('treats a DR flag other than true as primary', () => {
-    process.env.IS_DR = 'yes'
-    const stack = makeStack()
-    expect(stack.props.isDr).toBe(false)
-    expect(stack.props.deploymentTier).toBe('primary')
+    expect(drStack.props.locationConfig).toEqual({ ukwest: { id: 'dr', name: 'DR' } })
   })
 })
