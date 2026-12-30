@@ -178,7 +178,7 @@ describe('CommonAzureStack - DR configuration', () => {
     const stack = makeStack()
     expect(stack.props.isDr).toBe(true)
     expect(stack.props.deploymentTier).toBe('secondary')
-    expect(stack.props.customConfig).toEqual({ mode: 'passive', targets: ['c'] })
+    expect(stack.props.customConfig).toEqual({ enabled: true, mode: 'passive', targets: ['c', 'b'] })
   })
 
   test('allows DR without an overlay', () => {
@@ -200,7 +200,7 @@ describe('CommonAzureStack - DR configuration', () => {
       location: AzureLocation.UKSouth,
     })
     expect(stack.props.customTarget).toEqual('secondary')
-    expect(stack.props.customConfig).toEqual({ mode: 'passive', targets: ['c'] })
+    expect(stack.props.customConfig).toEqual({ enabled: true, mode: 'passive', targets: ['c', 'b'] })
   })
 
   test('replaces overlapping primary location settings with DR settings', () => {
