@@ -1,0 +1,13 @@
+{
+  "functionApp": {
+    "sku": {
+      "name": "DR1"
+    }
+  },
+  "locationConfig": {
+    "ukwest": {
+      "id": "dr",
+      "name": "DR"
+    }
+  }
+}

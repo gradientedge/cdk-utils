@@ -140,9 +140,11 @@ If the resolved file doesn't exist, the layer is silently skipped.
 ### Azure secondary deployments
 
 Set `IS_DR=true` to select a secondary deployment. The Azure stack exposes `props.isDr` and optionally applies a `dr`
-object from the stage or stage-location context. The client-defined `dr` properties are applied after the normal context layers:
-each top-level property replaces the corresponding value, including complete objects and arrays. If both contexts
-contain `dr`, the stage-location properties take precedence. Primary merge behavior is unchanged. For example:
+object from the stage or stage-location context. DR properties are applied after the normal context layers. Objects
+and arrays are merged using Lodash `merge` semantics, with arrays merged by index rather than appended or replaced.
+An empty array therefore does not clear an inherited array. If both contexts contain `dr`, the stage-location
+properties take precedence. For primary and DR deployments, a top-level `locationConfig` replaces the previous
+`locationConfig` instead of merging with it. For example:
 
 ```json
 {
@@ -162,9 +164,8 @@ Set Pulumi config `drPrimaryLocation: westeurope` to inherit that Azure location
 instead of the DR location's regular file. The calling application or workflow supplies this pairing; cdk-utils does
 not infer it from client-specific region identifiers or `locationConfig`. The optional
 `{stage}.{location}.dr.json` file in `stageRegionContextPath` supplies a final DR overlay for the target Azure location
-(for example, `tst.uksouth.dr.json`); its top-level values
-replace those in the primary stage-region file's `dr` object and then the resolved configuration. As with other DR
-overlays, provide complete top-level objects, not partial nested updates. The primary region's regular overrides may
+(for example, `tst.uksouth.dr.json`); its values are merged after the stage and primary stage-region `dr` overlays.
+The primary region's regular overrides may
 contain location-specific settings; review and override them for DR as necessary. The setting is opt-in and does not
 change the behavior of deployments that omit it, and is ignored for primary deployments. Use lowercase Azure location
 names such as `uksouth`; the name is not validated. It applies to stage-region files, not `regionContextPath` files.
