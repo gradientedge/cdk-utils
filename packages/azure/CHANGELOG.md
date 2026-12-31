@@ -1,5 +1,11 @@
 # @gradientedge/cdk-utils-azure
 
+## 2.66.2
+
+### Patch Changes
+
+- [#1276](https://github.com/gradientedge/cdk-utils/pull/1276) [`79d6256`](https://github.com/gradientedge/cdk-utils/commit/79d6256c8d56204c39f0f24715703f1157813fa1) Thanks [@hemalshah-gradientedge](https://github.com/hemalshah-gradientedge)! - Deep-merge Azure DR context overlays using Lodash array-by-index semantics, and replace top-level locationConfig across primary and DR layers.
+
 ## 2.66.1
 
 ### Patch Changes
